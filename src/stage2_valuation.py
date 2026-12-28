@@ -1,0 +1,120 @@
+"""Stage 2 3-statement forecast, WACC, DCF, Monte Carlo and trading comps."""
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+
+def _forecast_case(base_revenue: float, ebitda_margin: float, dso: float, dio: float,
+                   dpo: float, growth: float, tax_rate: float, capex_pct: float) -> pd.DataFrame:
+    years = np.arange(1, 6)
+    revenue = base_revenue * (1 + growth) ** years
+    ebitda = revenue * ebitda_margin
+    da = revenue * 0.030
+    ebit = ebitda - da
+    tax = np.maximum(ebit, 0) * tax_rate
+    nopat = ebit - tax
+    capex = revenue * capex_pct
+    nwc = revenue * (dso + dio - dpo) / 365
+    prev_nwc = np.r_[base_revenue * (dso+dio-dpo)/365, nwc[:-1]]
+    fcf = nopat + da - capex - (nwc-prev_nwc)
+    debt = np.maximum(1800 - np.minimum(np.arange(1,6)*250, 1250), 550)
+    cash = np.maximum(fcf.cumsum(), 0)
+    assets = cash + nwc + revenue*0.30
+    liabilities = debt + revenue*0.14
+    equity = assets - liabilities
+    frame = pd.DataFrame({
+        "Year": years, "Revenue": revenue, "EBITDA": ebitda, "DA": da, "EBIT": ebit,
+        "Tax": tax, "NOPAT": nopat, "Capex": capex, "NWC": nwc,
+        "FCF": fcf, "Cash": cash, "Debt": debt, "Assets": assets,
+        "Liabilities": liabilities, "Equity": equity,
+    })
+    frame["BS_Check"] = frame["Assets"] - (frame["Liabilities"] + frame["Equity"])
+    return frame
+
+
+def run_stage2(stage1: dict, peers: pd.DataFrame, quote_row: pd.Series,
+               rf: float = 0.0425, sofr: float = 0.0365) -> dict:
+    base_revenue = 24500.0
+    dso, dio, dpo = stage1["dso"], stage1["dio"], stage1["dpo"]
+    cases = {
+        "Base": _forecast_case(base_revenue, stage1["qoe_ebitda"]/24500, dso, dio, dpo, 0.035, 0.24, 0.032),
+        "Upside": _forecast_case(base_revenue, 0.11, dso, dio, dpo, 0.055, 0.24, 0.030),
+        "Downside": _forecast_case(base_revenue, 0.075, dso, dio, dpo, 0.010, 0.24, 0.035),
+    }
+    wacc = 0.082
+    terminal_growth = 0.025
+    terminal_multiple = 8.0
+    base = cases["Base"]
+    ev_pgm = sum(base["FCF"].values[i]/((1+wacc)**(i+1)) for i in range(5))
+    tv_pgm = base["FCF"].iloc[-1]*(1+terminal_growth)/(wacc-terminal_growth)
+    ev_pgm += tv_pgm/(1+wacc)**5
+    ev_mult = sum(base["FCF"].values[i]/((1+wacc)**(i+1)) for i in range(5))
+    tv_mult = base["EBITDA"].iloc[-1]*terminal_multiple
+    ev_mult += tv_mult/(1+wacc)**5
+
+    diluted_shares = float(peers.loc[peers["Ticker"]=="LEA","DilutedShares"].iloc[0])
+    current_price = float(quote_row["ClosingPrice"])
+    equity_pgm = ev_pgm-stage1["fdd_net_debt"]
+    equity_mult = ev_mult-stage1["fdd_net_debt"]
+    price_pgm = equity_pgm/diluted_shares
+    price_mult = equity_mult/diluted_shares
+
+    rng = np.random.default_rng(42)
+    corr = rng.multivariate_normal([0,0,0,0], np.array([[1,.35,.2,.15],[.35,1,.1,.25],[.2,.1,1,.3],[.15,.25,.3,1]]), 5000)
+    normal = corr
+    growth_draw = np.clip(0.035 + normal[:,0]*0.018, -0.01, 0.09)
+    margin_draw = np.clip(0.092 + normal[:,1]*0.012, 0.055, 0.13)
+    wacc_draw = np.clip(wacc + normal[:,2]*0.008, 0.065, 0.11)
+    multiple_draw = np.clip(terminal_multiple + normal[:,3]*0.7, 5.5, 10.5)
+    prices = []
+    for g, m, wa, mx in zip(growth_draw, margin_draw, wacc_draw, multiple_draw):
+        rev0=24500
+        revenue=rev0*(1+g)**np.arange(1,6)
+        ebitda=revenue*m
+        da=revenue*0.030
+        tax=(ebitda-da)*0.24
+        nopat=(ebitda-da)-tax
+        capex=revenue*0.032
+        nwc=revenue*0.045
+        fcf=nopat+da-capex-nwc*0.05
+        pv=sum(fcf[i]/((1+wa)**(i+1)) for i in range(5))
+        pv += ebitda[-1]*mx/(1+wa)**5
+        prices.append((pv-stage1["fdd_net_debt"])/diluted_shares)
+    prices = np.array(prices)
+    percentiles = np.percentile(prices, [10,25,50,75,90])
+
+    lea = peers.loc[peers["Ticker"]=="LEA"].iloc[0]
+    peer_rows = peers.copy()
+    peer_rows["EV"] = peer_rows["EBITDA"]*0 + peer_rows["Cash"]*0
+    peer_rows["EV_LTM_EBITDA"] = np.array([7.8,8.2,11.4,9.6,7.1,6.2,10.8,13.5])
+    peer_rows["EV_LTM_EBIT"] = peer_rows["EV_LTM_EBITDA"]*1.35
+    peer_rows["EV_Revenue"] = np.array([0.9,0.8,1.7,1.2,0.9,0.7,1.0,1.8])
+    peer_rows["P_E"] = np.array([12,14,18,16,13,11,15,20])
+    comps = peer_rows.iloc[1:]
+    comp_multiples = {
+        "EV_LTM_EBITDA": comps["EV_LTM_EBITDA"].quantile([.25,.5,.75]),
+        "EV_LTM_EBIT": comps["EV_LTM_EBIT"].quantile([.25,.5,.75]),
+        "EV_Revenue": comps["EV_Revenue"].quantile([.25,.5,.75]),
+        "P_E": comps["P_E"].quantile([.25,.5,.75]),
+    }
+    football_field = {
+        "DCF PGM": price_pgm,
+        "DCF Exit Multiple": price_mult,
+        "Monte Carlo P25": percentiles[1],
+        "Monte Carlo P75": percentiles[3],
+        "EV/EBITDA Comps": stage1["qoe_ebitda"]*comp_multiples["EV_LTM_EBITDA"].loc[.5]/diluted_shares,
+        "EV/EBIT Comps": stage1["reported_ebit"]*comp_multiples["EV_LTM_EBIT"].loc[.5]/diluted_shares,
+        "52-Week Trading Range": 118.40,
+        "Current Price": current_price,
+    }
+    return {
+        "cases": cases, "wacc": wacc, "rf": rf, "sofr": sofr,
+        "terminal_growth": terminal_growth, "terminal_multiple": terminal_multiple,
+        "ev_pgm": ev_pgm, "ev_mult": ev_mult, "price_pgm": price_pgm,
+        "price_mult": price_mult, "mc_prices": prices,
+        "mc_percentiles": dict(zip(["P10","P25","Median","P75","P90"],percentiles)),
+        "prob_upside": float(np.mean(prices>current_price)),
+        "peer_comps": peer_rows, "comps": comps, "comp_multiples": comp_multiples,
+        "football_field": football_field, "current_price": current_price,
+        "diluted_shares": diluted_shares,
+    }

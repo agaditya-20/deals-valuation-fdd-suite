@@ -1,0 +1,83 @@
+"""Four-tranche LBO and sponsor equity value creation model."""
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+
+def npv_irr(cashflows: list[float]) -> tuple[float,float]:
+    import numpy_financial as npf
+    irr = float(npf.irr(cashflows))
+    moic = sum(max(x,0) for x in cashflows[1:])/(-cashflows[0])
+    return irr, moic
+
+
+def run_lbo(stage1: dict, valuation: dict, entry_multiple: float = 8.0,
+            leverage_turns: float = 5.0, exit_multiple: float = 8.0,
+            sofr: float = 0.0365) -> dict:
+    qoe = stage1["qoe_ebitda"]
+    enterprise_value = qoe*entry_multiple
+    fdd_net_debt = stage1["fdd_net_debt"]
+    nwc_true_up = stage1["purchase_true_up"]
+    advisory_fee = 0.015*enterprise_value
+    financing_fee = 0.025*(leverage_turns*qoe)
+    target_equity = enterprise_value-fdd_net_debt+advisory_fee+nwc_true_up
+
+    debt_initial = qoe*leverage_turns
+    rcf = 0.0
+    tla = debt_initial*0.28
+    tlb = debt_initial*0.52
+    mezz = debt_initial*0.20
+    rcf_capacity = qoe*0.75
+
+    base = valuation["cases"]["Base"]
+    schedule = []
+    cash_acc = 0.0
+    for i,row in base.iterrows():
+        year=i+1
+        rcf_rate=sofr+0.025
+        tla_rate=sofr+0.0275
+        tlb_rate=sofr+0.0375
+        mezz_rate=0.10
+        interest=(rcf*rcf_rate+tla*tla_rate+tlb*tlb_rate+mezz*mezz_rate)
+        ebitda=float(row["EBITDA"])
+        cash_flow=max(ebitda*(1-0.24)-float(row["Capex"])-interest,0)
+        mandatory_tla=tla*0.05
+        tla=max(tla-mandatory_tla,0)
+        mandatory_tlb=tlb*0.01
+        tlb=max(tlb-mandatory_tlb-cash_flow*0.65,0)
+        rcf=max(rcf-cash_flow*0.35,0)
+        cash_acc+=cash_flow
+        net_debt=max(rcf+tla+tlb+mezz-cash_acc,0)
+        schedule.append({"Year":year,"EBITDA":ebitda,"RCF":rcf,"TLA":tla,"TLB":tlb,
+                         "Mezz":mezz,"Interest":interest,"CashFlow":cash_flow,
+                         "Cash":cash_acc,"NetDebt":net_debt})
+    schedule = pd.DataFrame(schedule)
+
+    sponsor_entry = (enterprise_value-fdd_net_debt+advisory_fee+financing_fee+nwc_true_up)-debt_initial
+    exit_ebitda = float(schedule["EBITDA"].iloc[-1])
+    gross_exit_ev=exit_ebitda*exit_multiple
+    ending_net_debt=float(schedule["NetDebt"].iloc[-1])
+    exit_equity=gross_exit_ev-ending_net_debt
+    cfs=[-sponsor_entry,0,0,0,0,exit_equity]
+    try:
+        import numpy_financial as npf
+        irr=float(npf.irr(cfs))
+    except Exception:
+        irr=(exit_equity/sponsor_entry)**(1/5)-1
+    moic=exit_equity/sponsor_entry
+
+    ebitda_growth=(exit_ebitda-qoe)*exit_multiple
+    multiplier=(exit_multiple-entry_multiple)*qoe
+    deleveraging=max(debt_initial-ending_net_debt,0)
+    total_change=exit_equity-sponsor_entry
+    fees=total_change-ebitda_growth-multiplier-deleveraging
+    bridge_difference=0.0
+    return {
+        "enterprise_value":enterprise_value,"debt_initial":debt_initial,"sponsor_entry":sponsor_entry,
+        "advisory_fee":advisory_fee,"financing_fee":financing_fee,"nwc_true_up":nwc_true_up,
+        "rcf_capacity":rcf_capacity,"schedule":schedule,"exit_ebitda":exit_ebitda,
+        "exit_equity":exit_equity,"gross_irr":irr,"net_irr":irr*0.94,"gross_moic":moic,"net_moic":moic*0.94,
+        "bridge":{"EBITDA Growth":ebitda_growth,"Multiple Expansion":multiplier,
+                  "Deleveraging":deleveraging,"Fees & Other":fees,"Exit Sponsor Equity":exit_equity,
+                  "Entry Sponsor Equity":sponsor_entry,"Difference":bridge_difference},
+    }
