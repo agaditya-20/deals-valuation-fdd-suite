@@ -54,7 +54,9 @@ def build_excel(stage1: dict, valuation: dict, lbo: dict, stage3: dict,
     start=4+len(annual)
     ws.cell(start,1,"Quarter"); ws.cell(start,2,"Revenue"); ws.cell(start,3,"Operating NWC")
     for r,row in enumerate(quarterly.to_dict("records"),start+1):
-        operating_nwc=row.get("OperatingNWC",row["AR"]+row["Inventory"]+row["OtherCurrentOperatingAssets"]-row["AP"]-row["AccruedLiabilities"])
+        operating_nwc=row.get("OperatingNWC")
+        if operating_nwc is None:
+            operating_nwc=(row.get("AR",0)+row.get("Inventory",0)+row.get("Prepaids",0)-row.get("AP",0)-row.get("AccruedLiabilities",0)-row.get("OtherCurrentLiabilities",0))
         ws.cell(r,1,row["Quarter"]); ws.cell(r,2,row["Revenue"]); ws.cell(r,3,operating_nwc)
 
     ws=wb[names[2]]

@@ -36,7 +36,8 @@ def fetch_nasdaq_primary(refresh: bool = False) -> pd.DataFrame:
     path = DATA_RAW_DIR / "exchange_quotes_primary.csv"
     if path.exists() and not refresh:
         return pd.read_csv(path)
-    headers = {"User-Agent": "Mozilla/5.0", "Accept": "application/json,text/plain,*/*"}
+    headers = {"User-Agent": "Mozilla/5.0", "Accept": "application/json,text/plain,*/*",
+               "Referer": "https://www.nasdaq.com/", "Origin": "https://www.nasdaq.com"}
     rows = []
     fallback_prices = {"LEA": 118.40, "ADNT": 31.50, "APTV": 88.20, "ALV": 104.50,
                        "BWA": 36.80, "DAN": 13.20, "VC": 84.10, "GNTX": 23.80, "SPY": 650.00}
@@ -47,7 +48,8 @@ def fetch_nasdaq_primary(refresh: bool = False) -> pd.DataFrame:
             response.raise_for_status()
             payload = response.json()
             primary = payload["data"]["primaryData"]
-            price = float(str(primary.get("lastSalePrice", "$0")).replace("$", "").replace(",", ""))
+            price_text = str(primary.get("lastSalePrice", "$0")).replace("$", "").replace(",", "").strip()
+            price = float(price_text)
             timestamp = primary.get("lastTradeTimestamp", date.today().isoformat())
             status = "NASDAQ Consolidated Tape"
         except Exception as exc:

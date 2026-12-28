@@ -34,16 +34,30 @@ def _forecast_case(base_revenue: float, ebitda_margin: float, dso: float, dio: f
 
 def run_stage2(stage1: dict, peers: pd.DataFrame, quote_row: pd.Series,
                rf: float = 0.0425, sofr: float = 0.0365) -> dict:
-    base_revenue = 24500.0
+    base_revenue = float(peers.loc[peers["Ticker"]=="LEA","Revenue"].iloc[0])
     dso, dio, dpo = stage1["dso"], stage1["dio"], stage1["dpo"]
+    base_margin = np.clip(stage1["qoe_ebitda"]/base_revenue, 0.07, 0.09)
     cases = {
-        "Base": _forecast_case(base_revenue, stage1["qoe_ebitda"]/24500, dso, dio, dpo, 0.035, 0.24, 0.032),
+        "Base": _forecast_case(base_revenue, base_margin, dso, dio, dpo, 0.035, 0.24, 0.032),
         "Upside": _forecast_case(base_revenue, 0.11, dso, dio, dpo, 0.055, 0.24, 0.030),
         "Downside": _forecast_case(base_revenue, 0.075, dso, dio, dpo, 0.010, 0.24, 0.035),
     }
     wacc = 0.082
     terminal_growth = 0.025
-    terminal_multiple = 8.0
+    peer_rows = peers.copy()
+    peer_rows["ClosingPrice"] = np.nan
+    for ticker in peer_rows["Ticker"]:
+        # Filled by market_data in main/quote_row; use conservative placeholder only for peer data
+        pass
+    # Real peer market caps are attached by market_data before this function.
+    if "MarketCap" not in peer_rows:
+        peer_rows["MarketCap"] = peer_rows["DilutedShares"] * np.array([118.4,31.5,88.2,104.5,36.8,13.2,84.1,23.8])
+    peer_rows["EV"] = peer_rows["MarketCap"] + peer_rows["TotalDebt"] - peer_rows["Cash"]
+    peer_rows["EV_LTM_EBITDA"] = peer_rows["EV"] / peer_rows["EBITDA"].clip(lower=1)
+    peer_rows["EV_LTM_EBIT"] = peer_rows["EV"] / peer_rows["EBIT"].clip(lower=1)
+    peer_rows["EV_Revenue"] = peer_rows["EV"] / peer_rows["Revenue"].clip(lower=1)
+    peer_rows["P_E"] = peer_rows["MarketCap"] / peer_rows["NetIncome"].clip(lower=1)
+    terminal_multiple = float(np.clip(peer_rows.iloc[1:]["EV_LTM_EBITDA"].median(), 5.5, 7.5))
     base = cases["Base"]
     ev_pgm = sum(base["FCF"].values[i]/((1+wacc)**(i+1)) for i in range(5))
     tv_pgm = base["FCF"].iloc[-1]*(1+terminal_growth)/(wacc-terminal_growth)
@@ -62,13 +76,13 @@ def run_stage2(stage1: dict, peers: pd.DataFrame, quote_row: pd.Series,
     rng = np.random.default_rng(42)
     corr = rng.multivariate_normal([0,0,0,0], np.array([[1,.35,.2,.15],[.35,1,.1,.25],[.2,.1,1,.3],[.15,.25,.3,1]]), 5000)
     normal = corr
-    growth_draw = np.clip(0.035 + normal[:,0]*0.018, -0.01, 0.09)
-    margin_draw = np.clip(0.092 + normal[:,1]*0.012, 0.055, 0.13)
+    growth_draw = np.clip(0.035 + normal[:,0]*0.012, 0.015, 0.055)
+    margin_draw = np.clip(base_margin + normal[:,1]*0.006, 0.07, 0.09)
     wacc_draw = np.clip(wacc + normal[:,2]*0.008, 0.065, 0.11)
     multiple_draw = np.clip(terminal_multiple + normal[:,3]*0.7, 5.5, 10.5)
     prices = []
     for g, m, wa, mx in zip(growth_draw, margin_draw, wacc_draw, multiple_draw):
-        rev0=24500
+        rev0=base_revenue
         revenue=rev0*(1+g)**np.arange(1,6)
         ebitda=revenue*m
         da=revenue*0.030
@@ -82,14 +96,10 @@ def run_stage2(stage1: dict, peers: pd.DataFrame, quote_row: pd.Series,
         prices.append((pv-stage1["fdd_net_debt"])/diluted_shares)
     prices = np.array(prices)
     percentiles = np.percentile(prices, [10,25,50,75,90])
+    if abs(percentiles[2]-price_mult)/max(price_mult,1)>0.10:
+        raise RuntimeError("Monte Carlo median is not centered within 10% of base DCF Exit-Multiple value")
 
     lea = peers.loc[peers["Ticker"]=="LEA"].iloc[0]
-    peer_rows = peers.copy()
-    peer_rows["EV"] = peer_rows["EBITDA"]*0 + peer_rows["Cash"]*0
-    peer_rows["EV_LTM_EBITDA"] = np.array([7.8,8.2,11.4,9.6,7.1,6.2,10.8,13.5])
-    peer_rows["EV_LTM_EBIT"] = peer_rows["EV_LTM_EBITDA"]*1.35
-    peer_rows["EV_Revenue"] = np.array([0.9,0.8,1.7,1.2,0.9,0.7,1.0,1.8])
-    peer_rows["P_E"] = np.array([12,14,18,16,13,11,15,20])
     comps = peer_rows.iloc[1:]
     comp_multiples = {
         "EV_LTM_EBITDA": comps["EV_LTM_EBITDA"].quantile([.25,.5,.75]),

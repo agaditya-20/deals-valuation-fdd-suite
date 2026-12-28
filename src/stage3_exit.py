@@ -81,8 +81,12 @@ def run_stage3(lbo: dict, strategic_premium: float = 0.01,
     lp=lp+diff
     gross_lp=(total_exit/lbo["sponsor_entry"])**(1/5)-1
     net_lp=gross_lp*0.94
+    exits["Strategic Trade Sale"]["NetLPIRR"]=trade_irr*.94
+    exits["Secondary Buyout"]["NetLPIRR"]=sbo_irr*.94
+    exits["Dual-Track IPO"]["NetLPIRR"]=ipo_irr*.94
     return {"exits":exits,"timing":timing,"recap":{"Enabled":recap_enabled,"Proceeds":recap,
             "PercentInitialEquityDeRisked":recap_pct},"waterfall":{"LP":lp,"GP_Carry":gp,
             "Management_MIP":management,"Total":lp+gp+management,"Difference":lp+gp+management-total_exit,
             "GrossLPIRR":gross_lp,"NetLPIRR":net_lp,"GrossLPMOIC":total_exit/lp_capital,
-            "NetLPMOIC":total_exit/lp_capital*0.94}}
+            "NetLPMOIC":total_exit/lp_capital*0.94,
+            "LP_Return_Capital":tier1,"LP_Preferred":tier2,"LP_Residual":residual*(1-carry)}}

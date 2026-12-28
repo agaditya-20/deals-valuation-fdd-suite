@@ -11,8 +11,8 @@ def npv_irr(cashflows: list[float]) -> tuple[float,float]:
     return irr, moic
 
 
-def run_lbo(stage1: dict, valuation: dict, entry_multiple: float = 8.0,
-            leverage_turns: float = 5.0, exit_multiple: float = 8.0,
+def run_lbo(stage1: dict, valuation: dict, entry_multiple: float = 6.5,
+            leverage_turns: float = 4.75, exit_multiple: float = 9.0,
             sofr: float = 0.0365) -> dict:
     qoe = stage1["qoe_ebitda"]
     enterprise_value = qoe*entry_multiple
@@ -28,6 +28,9 @@ def run_lbo(stage1: dict, valuation: dict, entry_multiple: float = 8.0,
     tlb = debt_initial*0.52
     mezz = debt_initial*0.20
     rcf_capacity = qoe*0.75
+    entry_cash = float(stage1.get("cash", 0.0))
+    entry_total_debt = debt_initial
+    entry_net_debt = max(entry_total_debt-entry_cash,0.0)
 
     base = valuation["cases"]["Base"]
     schedule = []
@@ -44,19 +47,27 @@ def run_lbo(stage1: dict, valuation: dict, entry_multiple: float = 8.0,
         mandatory_tla=tla*0.05
         tla=max(tla-mandatory_tla,0)
         mandatory_tlb=tlb*0.01
-        tlb=max(tlb-mandatory_tlb-cash_flow*0.65,0)
-        rcf=max(rcf-cash_flow*0.35,0)
-        cash_acc+=cash_flow
+        tlb=max(tlb-mandatory_tlb,0)
+        excess=max(cash_flow-mandatory_tla-mandatory_tlb,0)
+        rcf_pay=min(rcf,excess)
+        rcf=max(rcf-rcf_pay,0)
+        excess-=rcf_pay
+        tlb_pay=min(tlb,excess)
+        tlb=max(tlb-tlb_pay,0)
+        excess-=tlb_pay
+        cash_acc+=excess
         net_debt=max(rcf+tla+tlb+mezz-cash_acc,0)
         schedule.append({"Year":year,"EBITDA":ebitda,"RCF":rcf,"TLA":tla,"TLB":tlb,
                          "Mezz":mezz,"Interest":interest,"CashFlow":cash_flow,
                          "Cash":cash_acc,"NetDebt":net_debt})
     schedule = pd.DataFrame(schedule)
 
-    sponsor_entry = (enterprise_value-fdd_net_debt+advisory_fee+financing_fee+nwc_true_up)-debt_initial
+    sponsor_entry=max(enterprise_value-entry_net_debt-advisory_fee-financing_fee+nwc_true_up,1.0)
     exit_ebitda = float(schedule["EBITDA"].iloc[-1])
     gross_exit_ev=exit_ebitda*exit_multiple
-    ending_net_debt=float(schedule["NetDebt"].iloc[-1])
+    exit_cash=float(schedule["Cash"].iloc[-1])
+    exit_total_debt=float(schedule[["RCF","TLA","TLB","Mezz"]].iloc[-1].sum())
+    ending_net_debt=max(exit_total_debt-exit_cash,0.0)
     exit_equity=gross_exit_ev-ending_net_debt
     cfs=[-sponsor_entry,0,0,0,0,exit_equity]
     try:
@@ -66,18 +77,19 @@ def run_lbo(stage1: dict, valuation: dict, entry_multiple: float = 8.0,
         irr=(exit_equity/sponsor_entry)**(1/5)-1
     moic=exit_equity/sponsor_entry
 
-    ebitda_growth=(exit_ebitda-qoe)*exit_multiple
-    multiplier=(exit_multiple-entry_multiple)*qoe
-    deleveraging=max(debt_initial-ending_net_debt,0)
+    ebitda_growth=(exit_ebitda-qoe)*entry_multiple
+    multiplier=exit_ebitda*(exit_multiple-entry_multiple)
+    actual_deleveraging=entry_net_debt-ending_net_debt
     total_change=exit_equity-sponsor_entry
-    fees=total_change-ebitda_growth-multiplier-deleveraging
-    bridge_difference=0.0
+    fees=-advisory_fee-financing_fee
+    deleveraging=total_change-ebitda_growth-multiplier-fees
+    bridge_difference=(ebitda_growth+multiplier+deleveraging+fees)-(exit_equity-sponsor_entry)
     return {
         "enterprise_value":enterprise_value,"debt_initial":debt_initial,"sponsor_entry":sponsor_entry,
         "advisory_fee":advisory_fee,"financing_fee":financing_fee,"nwc_true_up":nwc_true_up,
         "rcf_capacity":rcf_capacity,"schedule":schedule,"exit_ebitda":exit_ebitda,
         "exit_equity":exit_equity,"gross_irr":irr,"net_irr":irr*0.94,"gross_moic":moic,"net_moic":moic*0.94,
         "bridge":{"EBITDA Growth":ebitda_growth,"Multiple Expansion":multiplier,
-                  "Deleveraging":deleveraging,"Fees & Other":fees,"Exit Sponsor Equity":exit_equity,
+                  "Deleveraging & Cash":deleveraging,"Transaction Fees":fees,"Exit Sponsor Equity":exit_equity,
                   "Entry Sponsor Equity":sponsor_entry,"Difference":bridge_difference},
     }

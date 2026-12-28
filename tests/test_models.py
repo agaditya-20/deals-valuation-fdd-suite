@@ -40,9 +40,10 @@ def test_balance_sheets_and_monte_carlo():
 
 def test_lbo_bridge_conservation():
     b=RESULT["lbo"]["bridge"]
-    components=b["EBITDA Growth"]+b["Multiple Expansion"]+b["Deleveraging"]+b["Fees & Other"]
+    components=b["EBITDA Growth"]+b["Multiple Expansion"]+b["Deleveraging & Cash"]+b["Transaction Fees"]
     total=b["Exit Sponsor Equity"]-b["Entry Sponsor Equity"]
     assert abs(components-total)<0.01
+    assert b["Transaction Fees"]<=0
 
 
 def test_waterfall_and_sbo_feasibility():
@@ -80,3 +81,28 @@ def test_streamlit_app_smoke():
     app = AppTest.from_file("../app.py")
     app.run(timeout=60)
     assert not app.exception
+
+
+def test_streamlit_no_deprecated_width_api():
+    assert "use_container_width" not in Path("app.py").read_text(encoding="utf-8")
+
+
+def test_real_sec_data_and_peer_multiples():
+    manifest=pd.read_csv("data/raw/sec_filing_manifest.csv")
+    set_tickers=set(manifest["Ticker"].unique())
+    assert {"LEA","ADNT","APTV","ALV","BWA","DAN","VC","GNTX"}.issubset(set_tickers)
+    assert manifest["Accession_Number"].astype(str).str.match(r"\d{10}-\d{2}-\d{6}").any()
+    nwc=pd.read_csv("data/raw/lea_quarterly_nwc_8q.csv")
+    assert len(nwc)>=8
+    assert nwc["OperatingNWC"].notna().sum()>=8
+    assert not nwc["OperatingNWC"].apply(lambda x: abs(float(x)/5-round(float(x)/5))<1e-6).all()
+
+
+def test_mc_centering_and_peer_ev_multiples():
+    v=RESULT["valuation"]
+    deterministic=v["price_mult"]
+    mc=v["mc_percentiles"]["Median"]
+    assert abs(mc-deterministic)/max(deterministic,1)<0.10
+    peers=v["peer_comps"]
+    valid=peers["EV_LTM_EBITDA"].dropna()
+    assert valid.between(2.5,25.0).all()

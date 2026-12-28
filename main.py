@@ -20,6 +20,11 @@ def main(refresh: bool = False) -> dict:
     quotes = fetch_nasdaq_primary(refresh)
     stage1 = run_stage1(sec["annual"], sec["quarterly"])
     quote = quotes.loc[quotes["Ticker"]=="LEA"].iloc[0]
+    sec["peers"] = sec["peers"].merge(
+        quotes[["Ticker","ClosingPrice"]].rename(columns={"ClosingPrice":"MarketPrice"}),
+        on="Ticker", how="left"
+    )
+    sec["peers"]["MarketCap"] = sec["peers"]["MarketPrice"] * sec["peers"]["DilutedShares"]
     valuation = run_stage2(stage1, sec["peers"], quote)
     lbo = run_lbo(stage1, valuation)
     stage3 = run_stage3(lbo)
