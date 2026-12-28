@@ -22,13 +22,15 @@ An independent, reproducible buy-side FDD, intrinsic valuation and private-equit
 | DCF Exit-Multiple Intrinsic Value | $138.33/share |
 | 7-Peer SEC EV/EBITDA Median | 7.31x |
 | EV/EBITDA Comps Implied Share Price | $78.88–$158.90/share (median $122.62) |
-| LBO Ability-to-Pay at 20% Gross IRR | $93.55/share (6.19x entry) |
-| Year-5 Base LBO Gross IRR / Gross MOIC | 16.5% / 2.14x |
+| LBO Ability-to-Pay at 20% Gross IRR | $101.70/share (6.51x entry) |
+| Year-5 Base LBO Gross IRR / Gross MOIC | 20.1% / 2.50x |
 | Recommended Exit Path | Strategic Trade Sale |
 
 The FDD net-debt bridge uses the FY2025 SEC XBRL accumulated benefit obligation of $678.9M as the pension input. This yields $3,614.8M from the stated debt, lease, pension, trapped-cash and cash components.
 
-The regenerated workbook contains 307 live Excel formulas: Executive Summary 6, SEC Financials & Peers 72, Stage 1 9, Stage 2 DCF 33, Stage 2 LBO 134, Stage 3 Exit & Waterfall 53, and Source Directory 0.
+Cash-free/debt-free entry uses are $9,239.6M, including the negative $118.8M NWC true-up and $301.3M of fees; initial debt is $6,618.7M and sponsor equity is $2,621.0M. The exact Year-5 equity bridge is EBITDA Growth +$3,512.1M, Multiple Expansion $0.0M, Deleveraging & Cash +$591.4M, NWC True-Up Credit +$118.8M, and Transaction Fees -$301.3M.
+
+The European waterfall allocates $1,037.2M of GP carry from $5,186.1M of LP/GP profit, exactly 20.0%. The regenerated workbook contains 309 live Excel formulas: Executive Summary 6, SEC Financials & Peers 72, Stage 1 9, Stage 2 DCF 33, Stage 2 LBO 136, Stage 3 Exit & Waterfall 53, and Source Directory 0.
 
 ## Figures
 

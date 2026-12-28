@@ -36,9 +36,9 @@ def build_pdf(stage1: dict, valuation: dict, lbo: dict, stage3: dict, figures: l
     story.append(Paragraph("Buy-Side FDD, Intrinsic Valuation, 4-Tranche PE LBO & Exit Strategy",styles["Heading2"]))
     story.append(Spacer(1,12))
     cover=[
-        ["Recommendation","QoE Adjusted EBITDA","DCF Intrinsic Range","Base LBO Gross IRR"],
+        ["Recommendation","QoE-Adjusted EBITDA","DCF Intrinsic Range","Base LBO Gross IRR"],
         ["Proceed with conditions",f"${stage1['qoe_ebitda']:,.1f}M",
-         f"${min(valuation['price_pgm'],valuation['price_mult']):,.2f}-${max(valuation['price_pgm'],valuation['price_mult']):,.2f}",
+         f"${min(valuation['price_pgm'],valuation['price_mult']):,.2f}–${max(valuation['price_pgm'],valuation['price_mult']):,.2f}",
          f"{lbo['gross_irr']:.1%}"],
     ]
     story.append(_table(cover))

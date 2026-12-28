@@ -66,7 +66,7 @@ def run_stage3(lbo: dict, strategic_premium: float = 1.0,
         year3=lbo["schedule"].loc[lbo["schedule"]["Year"]==3].iloc[0]
         year3_interest=float(year3["Interest"])
         recap_coverage=float(year3["EBITDA"])/max(year3_interest,1)
-        target_debt=min(float(year3["EBITDA"])*4.5, float(year3["NetDebt"])*4.5)
+        target_debt=float(year3["EBITDA"])*4.5
         recap=max(target_debt-float(year3["NetDebt"]),0) if recap_coverage>=2.25 else 0.0
         recap_pct=recap/lbo["sponsor_entry"]
         recap_uplift_bps=(recap/lbo["sponsor_entry"]*10000) if recap>0 else 0.0
@@ -82,10 +82,10 @@ def run_stage3(lbo: dict, strategic_premium: float = 1.0,
     preferred_amount=lp_capital*((1+pref)**5-1)
     tier2=min(max(distributable-tier1,0),preferred_amount)
     carry_base=max(distributable-tier1-tier2,0)
-    gp_catchup=min(carry_base,(lp_capital+preferred_amount)*carry)
+    gp_catchup=min(carry_base,tier2*carry/(1-carry))
     residual=max(carry_base-gp_catchup,0)
-    lp_residual=residual*0.80
-    gp=gp_catchup+residual*0.20
+    lp_residual=residual*(1-carry)
+    gp=gp_catchup+residual*carry
     lp=tier1+tier2+lp_residual
     management=management_rollover+mip
     diff=total_exit-(lp+gp+management)
@@ -103,4 +103,7 @@ def run_stage3(lbo: dict, strategic_premium: float = 1.0,
             "GrossLPIRR":gross_lp,"NetLPIRR":net_lp,"GrossLPMOIC":total_exit/lp_capital,
             "NetLPMOIC":total_exit/lp_capital*0.94,
             "LP_Return_Capital":tier1,"LP_Preferred":tier2,"LP_Residual":residual*(1-carry),
+            "GP_Catch_Up":gp_catchup,"Carry_Rate":carry,
+            "LP_Invested_Capital":lp_capital,
+            "Distributable_After_Management":distributable,
             "Total_Distributable_Exit_Equity":total_exit}}

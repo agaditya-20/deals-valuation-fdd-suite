@@ -4,7 +4,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from src.market_data import fetch_nasdaq_primary
+from src.market_data import fetch_fred_rates, fetch_nasdaq_primary
 from src.sec_edgar import build_primary_extracts
 from src.stage1_fdd import run_stage1
 from src.stage2_lbo import run_lbo
@@ -37,8 +37,8 @@ def _football_field(valuation: dict, dcf_live: dict) -> go.Figure:
                 name=label, showlegend=False,
                 hovertemplate=f"{label}<br>$%{{x:.2f}}/share<extra></extra>",
             ))
-            figure.add_annotation(x=high + 2.5, y=label, text=f"${low:,.2f} – ${high:,.2f}",
-                                  showarrow=False, xanchor="left", font={"color": "#17324D"})
+            figure.add_annotation(x=high + 2.5, y=label, text=f"${low:,.2f}",
+                                  showarrow=False, xanchor="left", font={"color": "#E2E8F0"})
         else:
             figure.add_trace(go.Bar(
                 x=[high - low], base=[low], y=[label], orientation="h",
@@ -46,7 +46,7 @@ def _football_field(valuation: dict, dcf_live: dict) -> go.Figure:
                 hovertemplate=f"{label}<br>$%{{base:.2f}} – $%{{x:.2f}}/share<extra></extra>",
             ))
             figure.add_annotation(x=high + 2.5, y=label, text=f"${low:,.0f} – ${high:,.0f}",
-                                  showarrow=False, xanchor="left", font={"color": "#17324D"})
+                                  showarrow=False, xanchor="left", font={"color": "#E2E8F0"})
     figure.add_vline(x=valuation["current_price"], line_dash="dash", line_color="#C44E52",
                      annotation_text=f"Current ${valuation['current_price']:.2f}")
     figure.update_layout(
@@ -62,6 +62,7 @@ st.set_page_config(page_title="Lear Deals Valuation & FDD Suite", layout="wide")
 st.title("Lear Corporation — Deals, Valuation & FDD Suite")
 sec = build_primary_extracts(False)
 quotes = fetch_nasdaq_primary(False)
+fred = fetch_fred_rates(False)
 stage1 = run_stage1(sec["annual"], sec["quarterly"])
 quote = quotes.loc[quotes["Ticker"] == "LEA"].iloc[0]
 sec["peers"] = sec["peers"].merge(
@@ -70,6 +71,14 @@ sec["peers"] = sec["peers"].merge(
 )
 sec["peers"]["MarketCap"] = sec["peers"]["MarketPrice"] * sec["peers"]["DilutedShares"]
 valuation = run_stage2(stage1, sec["peers"], quote)
+fred_sofr = (
+    fred.loc[fred["Series"].eq("SOFR"), "SOFR"]
+    if "Series" in fred.columns else fred.get("SOFR", pd.Series(dtype=float))
+)
+cached_sofr_values = pd.to_numeric(fred_sofr, errors="coerce").dropna()
+base_sofr_pct = valuation["sofr"] * 100
+matching_sofr_values = cached_sofr_values[np.isclose(cached_sofr_values, base_sofr_pct)]
+sofr_default_pct = float(matching_sofr_values.iloc[-1]) if not matching_sofr_values.empty else base_sofr_pct
 lbo = run_lbo(stage1, valuation)
 stage3 = run_stage3(lbo)
 
@@ -145,7 +154,7 @@ with tab3:
     entry_multiple = st.slider("Entry Multiple", 6.0, 10.0, 6.5, 0.25, format="%.2fx")
     exit_multiple_lbo = st.slider("LBO Exit Multiple", 5.0, 10.0, 6.5, 0.25, format="%.2fx")
     leverage = st.slider("Leverage Turns", 4.0, 6.5, 4.75, 0.25, format="%.2fx")
-    sofr_pct = st.slider("SOFR", 2.0, 7.0, valuation["sofr"] * 100, 0.25, format="%.2f%%")
+    sofr_pct = st.slider("SOFR", 2.0, 7.0, sofr_default_pct, 0.25, format="%.2f%%")
     lbo_live = run_lbo(stage1, valuation, entry_multiple, leverage, exit_multiple_lbo, sofr_pct / 100)
     metric1, metric2, metric3, metric4 = st.columns(4)
     metric1.metric("Year-5 Gross IRR", f"{lbo_live['gross_irr']:.1%}")
@@ -170,13 +179,15 @@ with tab3:
 
     bridge = lbo_live["bridge"]
     bridge_names = ["Entry Sponsor Equity", "EBITDA Growth", "Multiple Expansion",
-                    "Deleveraging & Cash", "Transaction Fees", "Year-5 Exit Sponsor Equity"]
+                    "Deleveraging & Cash", "NWC True-Up Credit", "Transaction Fees",
+                    "Year-5 Exit Sponsor Equity"]
     bridge_values = [
         lbo_live["sponsor_entry"], bridge["EBITDA Growth"], bridge["Multiple Expansion"],
-        bridge["Deleveraging & Cash"], bridge["Transaction Fees"], lbo_live["exit_equity"],
+        bridge["Deleveraging & Cash"], bridge["NWC True-Up Credit"], bridge["Transaction Fees"],
+        lbo_live["exit_equity"],
     ]
     bridge_chart = go.Figure(go.Waterfall(
-        measure=["absolute", "relative", "relative", "relative", "relative", "total"],
+        measure=["absolute", "relative", "relative", "relative", "relative", "relative", "total"],
         x=bridge_names, y=bridge_values, text=[_money(value) for value in bridge_values],
         textposition="outside", increasing={"marker": {"color": "#22C55E"}},
         decreasing={"marker": {"color": "#C44E52"}},

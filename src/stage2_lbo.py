@@ -16,11 +16,9 @@ def run_lbo(stage1: dict, valuation: dict, entry_multiple: float = 6.5,
             sofr: float = 0.0365) -> dict:
     qoe = stage1["qoe_ebitda"]
     enterprise_value = qoe*entry_multiple
-    fdd_net_debt = stage1["fdd_net_debt"]
     nwc_true_up = stage1["purchase_true_up"]
     advisory_fee = 0.015*enterprise_value
     financing_fee = 0.025*(leverage_turns*qoe)
-    target_equity = enterprise_value-fdd_net_debt+advisory_fee+nwc_true_up
 
     debt_initial = qoe*leverage_turns
     rcf = 0.0
@@ -28,9 +26,8 @@ def run_lbo(stage1: dict, valuation: dict, entry_multiple: float = 6.5,
     tlb = debt_initial*0.52
     mezz = debt_initial*0.20
     rcf_capacity = qoe*0.75
-    entry_cash = float(stage1.get("cash", 0.0))
-    entry_total_debt = debt_initial
-    entry_net_debt = max(entry_total_debt-entry_cash,0.0)
+    entry_net_debt = debt_initial
+    total_uses = enterprise_value + nwc_true_up + advisory_fee + financing_fee
 
     base = valuation["cases"]["Base"]
     schedule = []
@@ -62,7 +59,7 @@ def run_lbo(stage1: dict, valuation: dict, entry_multiple: float = 6.5,
                          "Cash":cash_acc,"NetDebt":net_debt})
     schedule = pd.DataFrame(schedule)
 
-    sponsor_entry=max(enterprise_value-entry_net_debt-advisory_fee-financing_fee+nwc_true_up,1.0)
+    sponsor_entry=total_uses-entry_net_debt
     year5 = schedule.loc[schedule["Year"] == 5].iloc[0]
     exit_ebitda = float(year5["EBITDA"])
     gross_exit_ev=exit_ebitda*exit_multiple
@@ -77,17 +74,20 @@ def run_lbo(stage1: dict, valuation: dict, entry_multiple: float = 6.5,
     multiplier=exit_ebitda*(exit_multiple-entry_multiple)
     actual_deleveraging=entry_net_debt-ending_net_debt
     total_change=exit_equity-sponsor_entry
-    fees=advisory_fee+financing_fee-nwc_true_up
-    deleveraging=actual_deleveraging
-    bridge_difference=(ebitda_growth+multiplier+deleveraging+fees)-total_change
+    nwc_true_up_credit=-nwc_true_up
+    fees=-(advisory_fee+financing_fee)
+    bridge_difference=(ebitda_growth+multiplier+actual_deleveraging+nwc_true_up_credit+fees)-total_change
     return {
         "enterprise_value":enterprise_value,"debt_initial":debt_initial,"sponsor_entry":sponsor_entry,
+        "total_uses":total_uses,"entry_net_debt":entry_net_debt,
         "advisory_fee":advisory_fee,"financing_fee":financing_fee,"nwc_true_up":nwc_true_up,
         "entry_multiple":entry_multiple,"leverage_turns":leverage_turns,"exit_multiple":exit_multiple,"sofr":sofr,
         "rcf_capacity":rcf_capacity,"schedule":schedule,"exit_ebitda":exit_ebitda,
         "exit_enterprise_value":gross_exit_ev,"exit_net_debt":ending_net_debt,
         "exit_equity":exit_equity,"gross_irr":irr,"net_irr":irr*0.94,"gross_moic":moic,"net_moic":moic*0.94,
         "bridge":{"EBITDA Growth":ebitda_growth,"Multiple Expansion":multiplier,
-                  "Deleveraging & Cash":deleveraging,"Transaction Fees":fees,"Exit Sponsor Equity":exit_equity,
-                  "Entry Sponsor Equity":sponsor_entry,"Difference":bridge_difference},
+                  "Deleveraging & Cash":actual_deleveraging,
+                  "NWC True-Up Credit":nwc_true_up_credit,"Transaction Fees":fees,
+                  "Exit Sponsor Equity":exit_equity,"Entry Sponsor Equity":sponsor_entry,
+                  "Difference":bridge_difference},
     }

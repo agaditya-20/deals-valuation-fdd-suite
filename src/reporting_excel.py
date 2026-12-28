@@ -276,7 +276,7 @@ def build_excel(stage1, valuation, lbo, _stage3, annual, quarterly, peers) -> st
         (56, "Exit-Multiple Implied Share Price", "=C55/C50", "$0.00"),
         (57, "20% IRR Target Entry Sponsor Equity", "='Stage2_Comps_&_PE_LBO'!C18/(1+20%)^5", "$#,##0.0"),
         (58, "LBO Ability-to-Pay Entry Enterprise Value",
-         "=(C57+'Stage2_Comps_&_PE_LBO'!C10+'Stage2_Comps_&_PE_LBO'!C12-'Stage2_Comps_&_PE_LBO'!C13)/(1-1.5%)",
+         "=(C57+'Stage2_Comps_&_PE_LBO'!C9-'Stage2_Comps_&_PE_LBO'!C13-'Stage2_Comps_&_PE_LBO'!C12)/(1+1.5%)",
          "$#,##0.0"),
         (59, "LBO Ability-to-Pay Entry Multiple", "=C58/'Stage1_QoE_NWC_&_Forensics'!C16", '0.00"x"'),
         (60, "LBO Ability-to-Pay (20% IRR) Implied Share Price", "=(C58-C49)/C50", "$0.00"),
@@ -288,15 +288,16 @@ def build_excel(stage1, valuation, lbo, _stage3, annual, quarterly, peers) -> st
     lbo_ws = wb[names[4]]
     _section(lbo_ws, "A4", "Sources & Uses and 6-Year Debt Paydown ($M)")
     source_uses = [
+        (5, "Total Uses", "=C8+C11+C12+C13", "$#,##0.0"),
         (6, "QoE-Adjusted EBITDA", "='Stage1_QoE_NWC_&_Forensics'!C16", "$#,##0.0"),
         (7, "Entry Multiple", "='Deal_Control_&_Exec_Summary'!B6", '0.00"x"'),
         (8, "Entry Enterprise Value", "=C6*C7", "$#,##0.0"),
         (9, "Initial Debt", "=C6*'Deal_Control_&_Exec_Summary'!B8", "$#,##0.0"),
-        (10, "Entry Net Debt", "=MAX(C9-'SEC_Primary_Financials_&_Peers'!M11,0)", "$#,##0.0"),
+        (10, "Entry Net Debt", "=C9", "$#,##0.0"),
         (11, "Advisory Fee", "=1.5%*C8", "$#,##0.0"),
         (12, "Financing Fee", "=2.5%*C9", "$#,##0.0"),
         (13, "NWC True-Up", "='Stage1_QoE_NWC_&_Forensics'!C14", "$#,##0.0;-$#,##0.0"),
-        (14, "Entry Sponsor Equity", "=MAX(C8-C10-C11-C12+C13,1)", "$#,##0.0"),
+        (14, "Entry Sponsor Equity", "=C5-C9", "$#,##0.0"),
         (15, "Exit Multiple", "='Deal_Control_&_Exec_Summary'!B7", '0.00"x"'),
         (16, "Year-5 Exit Enterprise Value", "=B25*C15", "$#,##0.0"),
         (17, "Year-5 Exit Net Debt", "=T25", "$#,##0.0"),
@@ -342,13 +343,14 @@ def build_excel(stage1, valuation, lbo, _stage3, annual, quarterly, peers) -> st
         lbo_ws.cell(row_number, 19, f"={prior_cash}+MAX(L{row_number}-M{row_number}-N{row_number},0)")
         lbo_ws.cell(row_number, 20, f"=MAX(SUM(O{row_number}:R{row_number})-S{row_number},0)")
 
-    _section(lbo_ws, "A28", "Four-Component Equity Value Creation Bridge")
+    _section(lbo_ws, "A28", "Five-Pillar Equity Value Creation Bridge")
     bridge_rows = [
         (29, "EBITDA Growth", "=(B25-C6)*C7"),
         (30, "Multiple Expansion", "=B25*(C15-C7)"),
         (31, "Deleveraging & Cash", "=C10-T25"),
-        (32, "Transaction Fees", "=C11+C12-C13"),
-        (33, "Bridge Check", "=SUM(C29:C32)-(C18-C14)"),
+        (32, "NWC True-Up Credit", "=-C13"),
+        (33, "Transaction Fees", "=-(C11+C12)"),
+        (34, "Bridge Check", "=SUM(C29:C33)-(C18-C14)"),
         (35, "Year-5 Base LBO Gross IRR", "=POWER(C36,1/5)-1"),
         (36, "Year-5 Base LBO Gross MOIC", "=C18/C14"),
     ]
@@ -397,7 +399,7 @@ def build_excel(stage1, valuation, lbo, _stage3, annual, quarterly, peers) -> st
         (22, "Year 3 Interest", "='Stage2_Comps_&_PE_LBO'!H23", "$#,##0.0"),
         (23, "Year 3 Net Debt", "='Stage2_Comps_&_PE_LBO'!T23", "$#,##0.0"),
         (24, "Interest Coverage", "=C21/C22", "0.00x"),
-        (25, "Recap Debt Capacity", "=MIN(C21*4.5,C23*4.5)", "$#,##0.0"),
+        (25, "Recap Debt Capacity", "=C21*4.5", "$#,##0.0"),
         (26, "Year 3 Dividend Recap", "=IF(C24>=2.25,MAX(C25-C23,0),0)", "$#,##0.0"),
     ]
     for row_number, label, formula, number_format in recap_rows:
@@ -414,10 +416,10 @@ def build_excel(stage1, valuation, lbo, _stage3, annual, quarterly, peers) -> st
         (35, "LP Return of Capital", "=MIN(C34,C31)", "$#,##0.0"),
         (36, "LP Preferred Return", "=MIN(MAX(C34-C35,0),C31*((1+'Deal_Control_&_Exec_Summary'!B13)^5-1))", "$#,##0.0"),
         (37, "Carry Base", "=MAX(C34-C35-C36,0)", "$#,##0.0"),
-        (38, "GP Catch-Up", "=MIN(C37,(C31+C31*((1+'Deal_Control_&_Exec_Summary'!B13)^5-1))*'Deal_Control_&_Exec_Summary'!B12)", "$#,##0.0"),
+        (38, "GP Catch-Up", "=MIN(C37,C36*'Deal_Control_&_Exec_Summary'!B12/(1-'Deal_Control_&_Exec_Summary'!B12))", "$#,##0.0"),
         (39, "Residual After Catch-Up", "=MAX(C37-C38,0)", "$#,##0.0"),
-        (40, "LP Residual Share", "=C39*80%", "$#,##0.0"),
-        (41, "GP Carry", "=C38+C39*20%", "$#,##0.0"),
+        (40, "LP Residual Share", "=C39*(1-'Deal_Control_&_Exec_Summary'!B12)", "$#,##0.0"),
+        (41, "GP Carry", "=C38+C39*'Deal_Control_&_Exec_Summary'!B12", "$#,##0.0"),
         (42, "LP Total Distributions", "=SUM(C35:C36)+C40", "$#,##0.0"),
         (43, "GP Total Distributions", "=C41", "$#,##0.0"),
         (44, "Management Total Distributions", "=C32+C33", "$#,##0.0"),

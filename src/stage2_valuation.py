@@ -137,8 +137,16 @@ def run_stage2(stage1: dict, peers: pd.DataFrame, quote_row: pd.Series,
     def irr_at_entry_multiple(candidate: float) -> float:
         return run_lbo(stage1, valuation_inputs, candidate, 4.75, 6.5, sofr)["gross_irr"]
 
-    ability_entry_multiple = float(brentq(lambda multiple: irr_at_entry_multiple(multiple) - 0.20, 0.1, 25.0))
-    ability_ev = ability_entry_multiple * stage1["qoe_ebitda"]
+    ability_entry_multiple = float(brentq(lambda multiple: irr_at_entry_multiple(multiple) - 0.20, 5.0, 25.0))
+    target_entry_equity = run_lbo(stage1, valuation_inputs, 6.5, 4.75, 6.5, sofr)["exit_equity"] / (1.20 ** 5)
+    initial_debt = stage1["qoe_ebitda"] * 4.75
+    financing_fee = 0.025 * initial_debt
+    ability_ev = (
+        target_entry_equity + initial_debt - stage1["purchase_true_up"] - financing_fee
+    ) / (1 + 0.015)
+    formula_entry_multiple = ability_ev / stage1["qoe_ebitda"]
+    if abs(formula_entry_multiple - ability_entry_multiple) > 1e-8:
+        raise RuntimeError("Numerical LBO ability-to-pay solver does not match cash-free entry uses.")
     ability_price = float((ability_ev - stage1["fdd_net_debt"]) / diluted_shares)
 
     football_field = {

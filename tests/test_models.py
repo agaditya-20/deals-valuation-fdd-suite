@@ -42,11 +42,22 @@ def test_balance_sheets_and_monte_carlo():
 
 def test_lbo_bridge_conservation():
     b=RESULT["lbo"]["bridge"]
-    components=b["EBITDA Growth"]+b["Multiple Expansion"]+b["Deleveraging & Cash"]+b["Transaction Fees"]
+    components=(
+        b["EBITDA Growth"]+b["Multiple Expansion"]+b["Deleveraging & Cash"]
+        +b["NWC True-Up Credit"]+b["Transaction Fees"]
+    )
     total=b["Exit Sponsor Equity"]-b["Entry Sponsor Equity"]
     assert abs(components-total)<0.01
-    expected_fees=RESULT["lbo"]["advisory_fee"]+RESULT["lbo"]["financing_fee"]-RESULT["lbo"]["nwc_true_up"]
-    assert abs(b["Transaction Fees"]-expected_fees)<0.01
+    assert b["Deleveraging & Cash"]>0
+    assert b["Transaction Fees"]<0
+    assert abs(b["NWC True-Up Credit"]+RESULT["lbo"]["nwc_true_up"])<0.01
+    assert abs(RESULT["lbo"]["total_uses"]-(
+        RESULT["lbo"]["enterprise_value"]+RESULT["lbo"]["nwc_true_up"]
+        +RESULT["lbo"]["advisory_fee"]+RESULT["lbo"]["financing_fee"]
+    ))<0.01
+    assert abs(RESULT["lbo"]["sponsor_entry"]-(RESULT["lbo"]["total_uses"]-RESULT["lbo"]["debt_initial"]))<0.01
+    assert abs(RESULT["lbo"]["gross_irr"]-0.201)<0.005
+    assert abs(RESULT["lbo"]["gross_moic"]-2.50)<0.03
 
 
 def test_waterfall_and_sbo_feasibility():
@@ -84,6 +95,8 @@ def test_streamlit_app_smoke():
     app = AppTest.from_file("../app.py")
     app.run(timeout=60)
     assert not app.exception
+    sofr_slider=next(slider for slider in app.slider if slider.label=="SOFR")
+    assert sofr_slider.value==3.65
 
 
 def test_streamlit_no_deprecated_width_api():
@@ -158,6 +171,22 @@ def test_workbook_cross_sheet_links_and_live_valuation_formulas():
     assert stage3["A30"].value == "Total Distributable Exit Equity"
     assert "C30" in stage3["C45"].value
     assert stage3["C30"].value is not None
+    assert stage3["C25"].value == "=C21*4.5"
+    assert stage3["C38"].value == (
+        "=MIN(C37,C36*'Deal_Control_&_Exec_Summary'!B12/(1-'Deal_Control_&_Exec_Summary'!B12))"
+    )
+    assert stage3["C41"].value == "=C38+C39*'Deal_Control_&_Exec_Summary'!B12"
+    stage2_lbo=wb["Stage2_Comps_&_PE_LBO"]
+    assert stage2_lbo["C5"].value == "=C8+C11+C12+C13"
+    assert stage2_lbo["C10"].value == "=C9"
+    assert stage2_lbo["C14"].value == "=C5-C9"
+    assert stage2_lbo["A32"].value == "NWC True-Up Credit"
+    assert stage2_lbo["C33"].value == "=-(C11+C12)"
+    assert stage2_lbo["C34"].value == "=SUM(C29:C33)-(C18-C14)"
+    assert wb["Stage2_3Statement_&_DCF"]["C58"].value == (
+        "=(C57+'Stage2_Comps_&_PE_LBO'!C9-'Stage2_Comps_&_PE_LBO'!C13-"
+        "'Stage2_Comps_&_PE_LBO'!C12)/(1+1.5%)"
+    )
     for cell in ("D11","E11","B29","C29"):
         comment=sec[cell].comment
         assert comment is not None
@@ -212,6 +241,9 @@ def test_annual_ltm_and_exit_rankings():
     assert timing.loc[timing["HoldYear"]==6,"MOIC"].iloc[0] != timing.loc[timing["HoldYear"]==5,"MOIC"].iloc[0]
     wf=RESULT["stage3"]["waterfall"]
     assert abs(wf["LP_Return_Capital"]+wf["LP_Preferred"]+wf["LP_Residual"]-wf["LP"])<0.01
+    lp_gp_profit=wf["Distributable_After_Management"]-wf["LP_Invested_Capital"]
+    assert lp_gp_profit>0
+    assert abs(wf["GP_Carry"]/lp_gp_profit-0.20)<1e-4
     profit=max(wf["LP"]+wf["GP_Carry"]+wf["Management_Rollover_and_MIP"]-RESULT["lbo"]["sponsor_entry"],0)
     assert wf["Management_MIP"]>=0.05*profit
 

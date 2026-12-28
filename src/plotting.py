@@ -116,7 +116,12 @@ def generate_charts(stage1: dict, valuation: dict, lbo: dict, stage3: dict) -> l
     axs[0].set_yticks(y,methods)
     axs[0].axvline(valuation["current_price"],ls="--",color=PALETTE["red"],lw=2,label=f"Current: ${valuation['current_price']:,.2f}")
     for i,(lo,hi) in enumerate(zip(low,high)):
-        text = f"\\${lo:,.0f} – \\${hi:,.0f}" if i not in (0, 1, 4) else f"\\${lo:,.2f} – \\${hi:,.2f}"
+        if i == 4:
+            text = f"\\${lo:,.2f}"
+        elif i in (0, 1):
+            text = f"\\${lo:,.2f} – \\${hi:,.2f}"
+        else:
+            text = f"\\${lo:,.0f} – \\${hi:,.0f}"
         axs[0].text(hi+3,i,text,ha="left",va="center",color=PALETTE["navy"],fontsize=8,fontweight="bold")
     axs[0].set_xlabel("Implied Share Price ($/share)")
     axs[0].set_title("Valuation Football Field")
@@ -151,9 +156,12 @@ def generate_charts(stage1: dict, valuation: dict, lbo: dict, stage3: dict) -> l
     lines,labels=axs[0].get_legend_handles_labels(); lines2,labels2=axr.get_legend_handles_labels()
     axr.legend(lines+lines2,labels+labels2,loc="upper right")
     bridge=lbo["bridge"]
-    names=["EBITDA Growth","Multiple Expansion","Deleveraging & Cash","Transaction Fees"]
+    names=["EBITDA Growth","Multiple Expansion","Deleveraging & Cash",
+           "NWC True-Up Credit","Transaction Fees"]
     vals=[bridge[n] for n in names]
-    bars=axs[1].bar(names,vals,color=[PALETTE["emerald"],PALETTE["sky"],PALETTE["blue"],PALETTE["red"]])
+    bars=axs[1].bar(names,vals,color=[
+        PALETTE["emerald"],PALETTE["sky"],PALETTE["blue"],PALETTE["teal"],PALETTE["red"],
+    ])
     axs[1].bar_label(bars,labels=[f"${v:+,.0f}" for v in vals],padding=4)
     axs[1].axhline(0,color="black",lw=.8)
     axs[1].tick_params(axis="x",rotation=20)
