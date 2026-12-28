@@ -32,8 +32,33 @@ def _forecast_case(base_revenue: float, ebitda_margin: float, dso: float, dio: f
     return frame
 
 
+def revalue_dcf(valuation: dict, stage1: dict, wacc: float, terminal_growth: float,
+                exit_multiple: float) -> dict[str, float]:
+    base = valuation["cases"]["Base"].iloc[:5]
+    if wacc <= terminal_growth:
+        raise ValueError("WACC must exceed terminal growth.")
+    discount_factors = (1 + wacc) ** -np.arange(1, 6)
+    pv_ufcf = float(np.sum(base["FCF"].to_numpy() * discount_factors))
+    terminal_value = float(base["FCF"].iloc[-1] * (1 + terminal_growth) / (wacc - terminal_growth))
+    enterprise_value_pgm = pv_ufcf + terminal_value * discount_factors[-1]
+    terminal_value_multiple = float(base["EBITDA"].iloc[-1] * exit_multiple)
+    enterprise_value_multiple = pv_ufcf + terminal_value_multiple * discount_factors[-1]
+    debt = float(stage1["fdd_net_debt"])
+    shares = float(valuation["diluted_shares"])
+    return {
+        "ev_pgm": enterprise_value_pgm,
+        "ev_mult": enterprise_value_multiple,
+        "price_pgm": (enterprise_value_pgm - debt) / shares,
+        "price_mult": (enterprise_value_multiple - debt) / shares,
+        "pv_ufcf": pv_ufcf,
+        "terminal_value_pgm": terminal_value,
+        "terminal_value_multiple": terminal_value_multiple,
+    }
+
+
 def run_stage2(stage1: dict, peers: pd.DataFrame, quote_row: pd.Series,
-               rf: float = 0.0425, sofr: float = 0.0365) -> dict:
+               rf: float = 0.0425, sofr: float = 0.0365,
+               exit_multiple: float = 6.5) -> dict:
     base_revenue = float(peers.loc[peers["Ticker"]=="LEA","Revenue"].iloc[0])
     dso, dio, dpo = stage1["dso"], stage1["dio"], stage1["dpo"]
     base_margin = np.clip(stage1["qoe_ebitda"]/base_revenue, 0.07, 0.09)
@@ -45,33 +70,24 @@ def run_stage2(stage1: dict, peers: pd.DataFrame, quote_row: pd.Series,
     wacc = 0.082
     terminal_growth = 0.025
     peer_rows = peers.copy()
-    peer_rows["ClosingPrice"] = np.nan
-    for ticker in peer_rows["Ticker"]:
-        # Filled by market_data in main/quote_row; use conservative placeholder only for peer data
-        pass
-    # Real peer market caps are attached by market_data before this function.
     if "MarketCap" not in peer_rows:
         peer_rows["MarketCap"] = peer_rows["DilutedShares"] * np.array([118.4,31.5,88.2,104.5,36.8,13.2,84.1,23.8])
     peer_rows["EV"] = peer_rows["MarketCap"] + peer_rows["TotalDebt"] - peer_rows["Cash"]
     peer_rows["EV_LTM_EBITDA"] = peer_rows["EV"] / peer_rows["EBITDA"].clip(lower=1)
     peer_rows["EV_LTM_EBIT"] = peer_rows["EV"] / peer_rows["EBIT"].clip(lower=1)
     peer_rows["EV_Revenue"] = peer_rows["EV"] / peer_rows["Revenue"].clip(lower=1)
-    peer_rows["P_E"] = peer_rows["MarketCap"] / peer_rows["NetIncome"].clip(lower=1)
-    terminal_multiple = float(np.clip(peer_rows.iloc[1:]["EV_LTM_EBITDA"].median(), 5.5, 7.5))
-    base = cases["Base"]
-    ev_pgm = sum(base["FCF"].values[i]/((1+wacc)**(i+1)) for i in range(5))
-    tv_pgm = base["FCF"].iloc[-1]*(1+terminal_growth)/(wacc-terminal_growth)
-    ev_pgm += tv_pgm/(1+wacc)**5
-    ev_mult = sum(base["FCF"].values[i]/((1+wacc)**(i+1)) for i in range(5))
-    tv_mult = base["EBITDA"].iloc[-1]*terminal_multiple
-    ev_mult += tv_mult/(1+wacc)**5
-
+    peer_rows["P_E"] = np.where(peer_rows["NetIncome"] > 0,
+                                peer_rows["MarketCap"] / peer_rows["NetIncome"], np.nan)
+    terminal_multiple = float(exit_multiple)
     diluted_shares = float(peers.loc[peers["Ticker"]=="LEA","DilutedShares"].iloc[0])
     current_price = float(quote_row["ClosingPrice"])
-    equity_pgm = ev_pgm-stage1["fdd_net_debt"]
-    equity_mult = ev_mult-stage1["fdd_net_debt"]
-    price_pgm = equity_pgm/diluted_shares
-    price_mult = equity_mult/diluted_shares
+    valuation_inputs = {
+        "cases": cases,
+        "diluted_shares": diluted_shares,
+    }
+    dcf = revalue_dcf(valuation_inputs, stage1, wacc, terminal_growth, terminal_multiple)
+    ev_pgm, ev_mult = dcf["ev_pgm"], dcf["ev_mult"]
+    price_pgm, price_mult = dcf["price_pgm"], dcf["price_mult"]
 
     rng = np.random.default_rng(42)
     corr = rng.multivariate_normal([0,0,0,0], np.array([[1,.35,.2,.15],[.35,1,.1,.25],[.2,.1,1,.3],[.15,.25,.3,1]]), 5000)
@@ -99,21 +115,41 @@ def run_stage2(stage1: dict, peers: pd.DataFrame, quote_row: pd.Series,
     if abs(percentiles[2]-price_mult)/max(price_mult,1)>0.10:
         raise RuntimeError("Monte Carlo median is not centered within 10% of base DCF Exit-Multiple value")
 
-    lea = peers.loc[peers["Ticker"]=="LEA"].iloc[0]
-    comps = peer_rows.iloc[1:]
+    comps = peer_rows.loc[peer_rows["Ticker"] != "LEA"]
     comp_multiples = {
         "EV_LTM_EBITDA": comps["EV_LTM_EBITDA"].quantile([.25,.5,.75]),
         "EV_LTM_EBIT": comps["EV_LTM_EBIT"].quantile([.25,.5,.75]),
         "EV_Revenue": comps["EV_Revenue"].quantile([.25,.5,.75]),
         "P_E": comps["P_E"].quantile([.25,.5,.75]),
     }
+    comp_price_range = {
+        "Low": float((comp_multiples["EV_LTM_EBITDA"].loc[.25] * stage1["qoe_ebitda"]
+                      - stage1["fdd_net_debt"]) / diluted_shares),
+        "Median": float((comp_multiples["EV_LTM_EBITDA"].loc[.5] * stage1["qoe_ebitda"]
+                         - stage1["fdd_net_debt"]) / diluted_shares),
+        "High": float((comp_multiples["EV_LTM_EBITDA"].loc[.75] * stage1["qoe_ebitda"]
+                       - stage1["fdd_net_debt"]) / diluted_shares),
+    }
+
+    from scipy.optimize import brentq
+    from src.stage2_lbo import run_lbo
+
+    def irr_at_entry_multiple(candidate: float) -> float:
+        return run_lbo(stage1, valuation_inputs, candidate, 4.75, 6.5, sofr)["gross_irr"]
+
+    ability_entry_multiple = float(brentq(lambda multiple: irr_at_entry_multiple(multiple) - 0.20, 0.1, 25.0))
+    ability_ev = ability_entry_multiple * stage1["qoe_ebitda"]
+    ability_price = float((ability_ev - stage1["fdd_net_debt"]) / diluted_shares)
+
     football_field = {
         "DCF PGM": price_pgm,
         "DCF Exit Multiple": price_mult,
         "Monte Carlo P25": percentiles[1],
         "Monte Carlo P75": percentiles[3],
-        "EV/EBITDA Comps": stage1["qoe_ebitda"]*comp_multiples["EV_LTM_EBITDA"].loc[.5]/diluted_shares,
-        "EV/EBIT Comps": stage1["reported_ebit"]*comp_multiples["EV_LTM_EBIT"].loc[.5]/diluted_shares,
+        "EV/EBITDA Comps": comp_price_range["Median"],
+        "EV/EBIT Comps": float((stage1["reported_ebit"] * comp_multiples["EV_LTM_EBIT"].loc[.5]
+                                  - stage1["fdd_net_debt"]) / diluted_shares),
+        "LBO Ability-to-Pay (20% IRR)": ability_price,
         "52-Week Trading Range": 118.40,
         "Current Price": current_price,
     }
@@ -121,10 +157,19 @@ def run_stage2(stage1: dict, peers: pd.DataFrame, quote_row: pd.Series,
         "cases": cases, "wacc": wacc, "rf": rf, "sofr": sofr,
         "terminal_growth": terminal_growth, "terminal_multiple": terminal_multiple,
         "ev_pgm": ev_pgm, "ev_mult": ev_mult, "price_pgm": price_pgm,
-        "price_mult": price_mult, "mc_prices": prices,
+        "price_mult": price_mult, "pv_ufcf": dcf["pv_ufcf"],
+        "terminal_value_pgm": dcf["terminal_value_pgm"],
+        "terminal_value_multiple": dcf["terminal_value_multiple"],
+        "mc_prices": prices,
         "mc_percentiles": dict(zip(["P10","P25","Median","P75","P90"],percentiles)),
         "prob_upside": float(np.mean(prices>current_price)),
         "peer_comps": peer_rows, "comps": comps, "comp_multiples": comp_multiples,
         "football_field": football_field, "current_price": current_price,
         "diluted_shares": diluted_shares,
+        "ev_ebitda_comp_price_range": comp_price_range,
+        "lbo_ability_to_pay": {
+            "entry_multiple": ability_entry_multiple,
+            "implied_share_price": ability_price,
+            "target_gross_irr": 0.20,
+        },
     }

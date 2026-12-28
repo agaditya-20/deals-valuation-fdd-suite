@@ -17,13 +17,18 @@ An independent, reproducible buy-side FDD, intrinsic valuation and private-equit
 | FY2025 SEC Revenue | $23,259.1M |
 | QoE-Adjusted EBITDA | $1,393.4M |
 | 8-Quarter LTM NWC Peg | $1,113.3M |
-| FDD Adjusted Net Debt | $3,503.7M |
-| DCF PGM Intrinsic Value | $158.75/share |
-| DCF Exit-Multiple Intrinsic Value | $167.92/share |
-| Monte Carlo Median | $166.98/share |
+| FDD Adjusted Net Debt | $3,614.8M |
+| DCF PGM Intrinsic Value | $136.59/share |
+| DCF Exit-Multiple Intrinsic Value | $138.33/share |
 | 7-Peer SEC EV/EBITDA Median | 7.31x |
-| Base LBO Gross IRR / Gross MOIC | 15.2% / 2.33x |
+| EV/EBITDA Comps Implied Share Price | $78.88–$158.90/share (median $122.62) |
+| LBO Ability-to-Pay at 20% Gross IRR | $93.55/share (6.19x entry) |
+| Year-5 Base LBO Gross IRR / Gross MOIC | 16.5% / 2.14x |
 | Recommended Exit Path | Strategic Trade Sale |
+
+The FDD net-debt bridge uses the FY2025 SEC XBRL accumulated benefit obligation of $678.9M as the pension input. This yields $3,614.8M from the stated debt, lease, pension, trapped-cash and cash components.
+
+The regenerated workbook contains 307 live Excel formulas: Executive Summary 6, SEC Financials & Peers 72, Stage 1 9, Stage 2 DCF 33, Stage 2 LBO 134, Stage 3 Exit & Waterfall 53, and Source Directory 0.
 
 ## Figures
 

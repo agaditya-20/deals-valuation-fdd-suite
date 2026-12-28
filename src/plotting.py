@@ -35,7 +35,13 @@ def generate_charts(stage1: dict, valuation: dict, lbo: dict, stage3: dict) -> l
     for i,a in enumerate(adjustments):
         start=cumulative if a>=0 else cumulative+a
         axs[0].bar(labels[i+1],abs(a),bottom=start,color=PALETTE["emerald"] if a>=0 else PALETTE["red"])
-        axs[0].text(i+1,start+(abs(a)/2),f"${a:+,.0f}",ha="center",va="center",fontsize=9,color="white",fontweight="bold")
+        adjustment_label = f"+${a:,.0f}M" if a >= 0 else f"-${abs(a):,.0f}M"
+        if 0 < a < 35:
+            axs[0].text(i+1, start + abs(a) + 18, adjustment_label, ha="center",
+                        va="bottom", fontsize=9, color=PALETTE["navy"], fontweight="bold")
+        else:
+            axs[0].text(i+1,start+(abs(a)/2),adjustment_label,ha="center",va="center",fontsize=9,
+                        color="white",fontweight="bold")
         cumulative+=a
         starts.append(start)
     axs[0].bar(labels[-1],stage1["qoe_ebitda"],color=PALETTE["blue"])
@@ -45,9 +51,19 @@ def generate_charts(stage1: dict, valuation: dict, lbo: dict, stage3: dict) -> l
     axs[0].tick_params(axis="x",rotation=25)
     q=stage1["quarterly_nwc"]
     x=np.arange(len(q))
-    bars=axs[1].bar(x,q["OperatingNWC"],color=PALETTE["blue"])
-    axs[1].bar_label(bars,labels=[f"${v:,.0f}" for v in q["OperatingNWC"]],padding=4)
-    axs[1].axhline(stage1["nwc_peg"],ls="--",lw=2,color=PALETTE["red"],label=f"NWC Peg: ${stage1['nwc_peg']:,.0f}M")
+    axs[1].bar(x,q["OperatingNWC"],color=PALETTE["blue"])
+    nwc_peg = stage1["nwc_peg"]
+    for x_value, value in zip(x, q["OperatingNWC"]):
+        if abs(value - nwc_peg) <= 80:
+            label_y = value + 42 if value >= nwc_peg else value - 42
+            vertical = "bottom" if value >= nwc_peg else "top"
+        else:
+            label_y = value + 28
+            vertical = "bottom"
+        axs[1].text(x_value, label_y, f"${value:,.0f}", ha="center", va=vertical,
+                    color=PALETTE["navy"], fontsize=8,
+                    bbox={"facecolor": "white", "edgecolor": "none", "alpha": 0.85, "pad": 1})
+    axs[1].axhline(nwc_peg,ls="--",lw=2,color=PALETTE["red"],label=f"NWC Peg: ${nwc_peg:,.0f}M")
     axs[1].set_xticks(x,q["Quarter"],rotation=45)
     axs[1].set_ylabel("Operating NWC ($M)")
     nwc_max=float(q["OperatingNWC"].max())
@@ -82,17 +98,29 @@ def generate_charts(stage1: dict, valuation: dict, lbo: dict, stage3: dict) -> l
 
     fig, axs=plt.subplots(1,2,figsize=(14,6))
     f=valuation["football_field"]
-    low=[f["DCF PGM"]*.95,f["DCF Exit Multiple"]*.95,valuation["mc_percentiles"]["P25"],valuation["comp_multiples"]["EV_LTM_EBITDA"].loc[.25]*stage1["qoe_ebitda"]/valuation["diluted_shares"]*.95,valuation["current_price"]*.72]
-    high=[f["DCF PGM"]*1.05,f["DCF Exit Multiple"]*1.05,valuation["mc_percentiles"]["P75"],valuation["comp_multiples"]["EV_LTM_EBITDA"].loc[.75]*stage1["qoe_ebitda"]/valuation["diluted_shares"]*1.05,valuation["current_price"]*1.28]
-    methods=["DCF PGM","DCF Exit Multiple","Monte Carlo DCF (P25–P75)","EV/EBITDA Comps","52-Week Trading Range"]
+    comp_low = valuation["ev_ebitda_comp_price_range"]["Low"]
+    comp_high = valuation["ev_ebitda_comp_price_range"]["High"]
+    ability = valuation["lbo_ability_to_pay"]["implied_share_price"]
+    methods=["DCF PGM","DCF Exit Multiple","Monte Carlo DCF (P25–P75)",
+             f"EV/EBITDA Comps (${comp_low:,.0f}–${comp_high:,.0f})",
+             "LBO Ability-to-Pay (20% IRR)","52-Week Trading Range"]
+    low=[f["DCF PGM"]*.95,f["DCF Exit Multiple"]*.95,valuation["mc_percentiles"]["P25"],
+         comp_low,ability,valuation["current_price"]*.72]
+    high=[f["DCF PGM"]*1.05,f["DCF Exit Multiple"]*1.05,valuation["mc_percentiles"]["P75"],
+          comp_high,ability,valuation["current_price"]*1.28]
     y=np.arange(len(methods))
     widths=np.array(high)-np.array(low)
-    bars=axs[0].barh(y,widths,left=low,color=[PALETTE["navy"],PALETTE["blue"],PALETTE["purple"],PALETTE["emerald"],PALETTE["gray"]])
+    colors=[PALETTE["navy"],PALETTE["blue"],PALETTE["purple"],PALETTE["emerald"],PALETTE["amber"],PALETTE["gray"]]
+    axs[0].barh(y,widths,left=low,color=colors)
+    axs[0].plot(ability, y[4], marker="|", markersize=18, markeredgewidth=3, color=PALETTE["amber"])
     axs[0].set_yticks(y,methods)
     axs[0].axvline(valuation["current_price"],ls="--",color=PALETTE["red"],lw=2,label=f"Current: ${valuation['current_price']:,.2f}")
-    for i,(lo,hi) in enumerate(zip(low,high)): axs[0].text((lo+hi)/2,i,f"${lo:,.0f} – ${hi:,.0f}",ha="center",va="center",color="white",fontweight="bold")
+    for i,(lo,hi) in enumerate(zip(low,high)):
+        text = f"\\${lo:,.0f} – \\${hi:,.0f}" if i not in (0, 1, 4) else f"\\${lo:,.2f} – \\${hi:,.2f}"
+        axs[0].text(hi+3,i,text,ha="left",va="center",color=PALETTE["navy"],fontsize=8,fontweight="bold")
     axs[0].set_xlabel("Implied Share Price ($/share)")
     axs[0].set_title("Valuation Football Field")
+    axs[0].set_xlim(left=0, right=max(high)+55)
     axs[0].legend(loc="lower right")
     vals=valuation["mc_prices"]
     axs[1].hist(vals,bins=50,color=PALETTE["blue"],edgecolor="white")
@@ -100,10 +128,9 @@ def generate_charts(stage1: dict, valuation: dict, lbo: dict, stage3: dict) -> l
     for k,color in [("P25",PALETTE["amber"]),("Median",PALETTE["emerald"]),("P75",PALETTE["purple"])]:
         axs[1].axvline(pct[k],ls="--",lw=2,color=color,label=f"{k}: ${pct[k]:,.2f}")
     axs[1].axvline(valuation["current_price"],ls="-.",lw=2,color=PALETTE["red"],label=f"Current: ${valuation['current_price']:,.2f}")
-    axs[1].text(.98,.95,f"Upside Prob: {valuation['prob_upside']:.1%}",transform=axs[1].transAxes,ha="right",va="top")
     axs[1].set_xlabel("Implied Fair Value ($/share)")
     axs[1].set_ylabel("Simulated Draws")
-    axs[1].set_title("Monte Carlo DCF")
+    axs[1].set_title(f"Monte Carlo DCF — Upside Prob: {valuation['prob_upside']:.1%}")
     axs[1].legend(loc="upper right")
     paths.append(_save(fig,"stage2_valuation_football_field_and_mc.png"))
 

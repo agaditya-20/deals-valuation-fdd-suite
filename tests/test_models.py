@@ -1,4 +1,5 @@
 """Comprehensive model and artifact integrity tests."""
+import ast
 from pathlib import Path
 import re
 
@@ -7,6 +8,7 @@ import pandas as pd
 from openpyxl import load_workbook
 
 from main import main
+from src.stage2_lbo import run_lbo
 from src.sec_edgar import TAG_PRIORITY
 
 
@@ -43,7 +45,8 @@ def test_lbo_bridge_conservation():
     components=b["EBITDA Growth"]+b["Multiple Expansion"]+b["Deleveraging & Cash"]+b["Transaction Fees"]
     total=b["Exit Sponsor Equity"]-b["Entry Sponsor Equity"]
     assert abs(components-total)<0.01
-    assert b["Transaction Fees"]<=0
+    expected_fees=RESULT["lbo"]["advisory_fee"]+RESULT["lbo"]["financing_fee"]-RESULT["lbo"]["nwc_true_up"]
+    assert abs(b["Transaction Fees"]-expected_fees)<0.01
 
 
 def test_waterfall_and_sbo_feasibility():
@@ -63,7 +66,7 @@ def test_excel_integrity():
     text=" ".join(str(c.value) for ws in wb for row in ws.iter_rows() for c in row if c.value is not None)
     for err in ("#REF!","#DIV/0!","#VALUE!","#NAME?"): assert err not in text
     comments=sum(1 for ws in wb for row in ws.iter_rows() for c in row if c.comment is not None)
-    assert comments>=1
+    assert comments>=20
 
 
 def test_pdf_and_figure_artifacts():
@@ -111,11 +114,90 @@ def test_mc_centering_and_peer_ev_multiples():
 def test_no_dummy_excel_and_real_formula_tabs():
     wb=load_workbook(RESULT["excel"],data_only=False)
     text=" ".join(str(c.value) for ws in wb for row in ws.iter_rows() for c in row if c.value is not None)
-    assert "*1)" not in text
-    for tab in ("Stage2_Comps_&_PE_LBO","Stage3_Exit_Recap_&_Waterfall"):
-        ws=wb[tab]
-        count=sum(c.data_type=="f" for row in ws.iter_rows() for c in row)
-        assert count>=20
+    for filler in ("Formula Block", "Year 7 Debt Formula", "*1)"):
+        assert filler not in text
+    app_tree=ast.parse(Path("app.py").read_text(encoding="utf-8"))
+    slider_formats=[]
+    for node in ast.walk(app_tree):
+        if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+            continue
+        if node.func.attr == "slider":
+            slider_formats.extend(
+                keyword.value.value for keyword in node.keywords
+                if keyword.arg == "format" and isinstance(keyword.value, ast.Constant)
+            )
+    assert slider_formats
+    assert all("{" not in value and "}" not in value for value in slider_formats)
+
+
+def test_workbook_cross_sheet_links_and_live_valuation_formulas():
+    wb=load_workbook(RESULT["excel"],data_only=False)
+    control=wb["Deal_Control_&_Exec_Summary"]
+    for row in range(17,23):
+        formula=control.cell(row,3).value
+        assert isinstance(formula,str) and formula.startswith("=")
+        match=re.fullmatch(r"='([^']+)'!([A-Z]+\d+)",formula)
+        assert match
+        assert wb[match.group(1)][match.group(2)].value is not None
+    sec=wb["SEC_Primary_Financials_&_Peers"]
+    expected_ranges={"R39":"L30:L36","R40":"M30:M36","R41":"N30:N36","R42":"O30:O36"}
+    for cell,reference in expected_ranges.items():
+        assert reference in sec[cell].value
+    assert '=IF(E29<=0,"N/M",J29/E29)' == sec["O29"].value
+
+    dcf=wb["Stage2_3Statement_&_DCF"]
+    assert dcf["K6"].value == "=F6*C41"
+    assert dcf["K10"].value == "=F10*C45"
+    assert dcf["C51"].value == "=SUM(K6:K10)+C47*C45"
+    assert dcf["C54"].value == "=SUM(K6:K10)+C48*C45"
+    assert dcf["C49"].value == "='Stage1_QoE_NWC_&_Forensics'!C15"
+    assert dcf["C50"].value == "='SEC_Primary_Financials_&_Peers'!L11"
+    assert dcf["C60"].value == "=(C58-C49)/C50"
+
+    stage3=wb["Stage3_Exit_Recap_&_Waterfall"]
+    assert stage3["A30"].value == "Total Distributable Exit Equity"
+    assert "C30" in stage3["C45"].value
+    assert stage3["C30"].value is not None
+    for cell in ("D11","E11","B29","C29"):
+        comment=sec[cell].comment
+        assert comment is not None
+        assert all(token in comment.text for token in ("CIK", "Accession Number", "Filing Date", "XBRL tag"))
+    assert "NASDAQ Consolidated Tape" in sec["I29"].comment.text
+
+
+def test_standalone_quarter_revenue_and_net_debt_deduction():
+    annual=pd.read_csv("data/raw/lea_annual_sec_5yr.csv")
+    quarterly=pd.read_csv("data/raw/lea_quarterly_nwc_8q.csv")
+    fy2025=float(annual.loc[annual["Fiscal_Year"]==2025,"Revenue"].iloc[0])
+    assert quarterly["Revenue"].lt(10000).all()
+    assert abs(quarterly["Revenue"].tail(4).sum()-fy2025)/fy2025<0.01
+    valuation=RESULT["valuation"]
+    prices=valuation["ev_ebitda_comp_price_range"]
+    assert 80<=prices["Median"]<=175
+    np.testing.assert_allclose(
+        [valuation["comp_multiples"]["EV_LTM_EBITDA"].loc[q] for q in (0.25,0.5,0.75)],
+        [5.6281,7.3103,8.7056], atol=0.01,
+    )
+    assert "LBO Ability-to-Pay (20% IRR)" in valuation["football_field"]
+    implied=valuation["lbo_ability_to_pay"]["implied_share_price"]
+    assert implied>0
+    ability_lbo=run_lbo(
+        RESULT["stage1"], valuation,
+        entry_multiple=valuation["lbo_ability_to_pay"]["entry_multiple"],
+        leverage_turns=4.75, exit_multiple=6.5, sofr=valuation["sofr"],
+    )
+    assert abs(ability_lbo["gross_irr"]-0.20)<1e-8
+
+
+def test_year5_base_lbo_reconciles_to_secondary_buyout():
+    lbo=RESULT["lbo"]
+    schedule=lbo["schedule"]
+    year5=schedule.loc[schedule["Year"]==5].iloc[0]
+    assert len(schedule)==6
+    assert abs(lbo["exit_equity"]-(year5["EBITDA"]*lbo["exit_multiple"]-year5["NetDebt"]))<0.01
+    assert abs(lbo["gross_irr"]-((lbo["exit_equity"]/lbo["sponsor_entry"])**(1/5)-1))<1e-10
+    sbo=RESULT["stage3"]["exits"]["Secondary Buyout"]
+    assert abs((lbo["exit_equity"]-sbo["NetExitEquity"])-lbo["exit_enterprise_value"]*0.015)<0.01
 
 
 def test_annual_ltm_and_exit_rankings():

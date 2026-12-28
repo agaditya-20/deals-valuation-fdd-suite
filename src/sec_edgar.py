@@ -18,7 +18,9 @@ TAG_PRIORITY = {
     "Restructuring": ["RestructuringCharges", "RestructuringSettlementAndImpairmentProvisions"],
     "SBC": ["ShareBasedCompensation", "ShareBasedCompensationArrangementByShareBasedPaymentAward"],
     "LeaseLiability": ["OperatingLeaseLiability", "FinanceLeaseLiability", "LeaseLiability"],
-    "PensionLiability": ["DefinedBenefitPlanAmountsRecognizedInBalanceSheet", "PensionAndOtherPostretirementBenefits"],
+    "PensionLiability": ["DefinedBenefitPlanAmountsRecognizedInBalanceSheet",
+                        "PensionAndOtherPostretirementBenefits",
+                        "DefinedBenefitPlanAccumulatedBenefitObligation"],
     "LongTermDebt": ["LongTermDebtNoncurrent", "LongTermDebtAndCapitalLeaseObligations"],
     "ShortTermDebt": ["ShortTermBorrowings", "DebtCurrent"],
     "DilutedShares": ["WeightedAverageNumberOfDilutedSharesOutstanding"],
@@ -151,43 +153,68 @@ def _annual_frame(facts: dict, years: int = 6) -> pd.DataFrame:
 def _quarterly_frame(facts: dict, quarters: int = 8) -> pd.DataFrame:
     units = facts.get("facts", {}).get("us-gaap", {})
     from datetime import date
-    standalone = []
+    observations: dict[str, list[tuple[int, float, str, str, str]]] = {}
     for tag in TAG_PRIORITY["Revenue"]:
         fact = units.get(tag)
         if fact:
             for entries in fact.get("units", {}).values():
                 for row in entries:
-                    if row.get("form") == "10-Q" and row.get("start") and row.get("end") and "val" in row:
-                        duration = (date.fromisoformat(row["end"]) - date.fromisoformat(row["start"])).days
-                        if 75 <= duration <= 105:
-                            standalone.append((row["end"], float(row["val"]), row.get("filed","")))
-    latest = {}
-    for end, value, filed in standalone:
-        if end not in latest or filed > latest[end][1]:
-            latest[end] = (value, filed)
-    # Derive Q4 for each 10-K fiscal year as FY revenue minus 9M YTD revenue.
-    for year in (2024, 2025):
-        ytd_ends = [e for e in latest if e.startswith(str(year)) and e.endswith(("09-27","09-28","09-29","09-30"))]
-        if not ytd_ends:
-            continue
-        ytd_end = sorted(ytd_ends)[-1]
-        ytd_candidates = []
-        for tag in TAG_PRIORITY["Revenue"]:
-            fact = units.get(tag)
-            if fact:
-                for entries in fact.get("units", {}).values():
-                    for row in entries:
-                        if row.get("form") == "10-Q" and row.get("end") == ytd_end and row.get("start","").startswith(str(year)) and "val" in row:
-                            ytd_candidates.append(float(row["val"]))
-        if ytd_candidates:
-            annual = _first_tag_value(units, TAG_PRIORITY["Revenue"], fy=year, forms=("10-K",))
-            if annual:
-                latest[f"{year}-12-31"] = (annual-max(ytd_candidates), "",)
-    ends = [end for end in sorted(latest) if end <= "2025-12-31"][-quarters:]
+                    if row.get("form") not in ("10-Q", "10-K") or not row.get("start") or not row.get("end") or "val" not in row:
+                        continue
+                    duration = (date.fromisoformat(row["end"]) - date.fromisoformat(row["start"])).days + 1
+                    if 75 <= duration <= 105 or 150 <= duration <= 200 or 240 <= duration <= 290 or 350 <= duration <= 370:
+                        observations.setdefault(row["end"], []).append(
+                            (duration, float(row["val"]), row.get("filed", ""), row["start"], tag)
+                        )
+
+    cumulative: dict[str, tuple[float, str]] = {}
+    standalone: dict[str, tuple[float, str]] = {}
+    for end, rows in observations.items():
+        direct = [row for row in rows if 75 <= row[0] <= 105 and row[3][:4] == end[:4]]
+        if direct:
+            row = max(direct, key=lambda item: (item[2], -TAG_PRIORITY["Revenue"].index(item[4])))
+            standalone[end] = (row[1], row[4])
+        ytd = [row for row in rows if 75 <= row[0] <= 290
+               and row[3][:4] == end[:4] and row[3][5:] in ("01-01", "01-02", "01-03", "01-04")]
+        if ytd:
+            row = max(ytd, key=lambda item: (item[0], item[2], -TAG_PRIORITY["Revenue"].index(item[4])))
+            cumulative[end] = (row[1], row[4])
+
+    fiscal_periods: dict[str, tuple[float, str]] = dict(standalone)
+    ends_by_year: dict[str, list[str]] = {}
+    for end in sorted(cumulative):
+        ends_by_year.setdefault(end[:4], []).append(end)
+    for year, year_ends in ends_by_year.items():
+        prior_ytd = 0.0
+        for end in year_ends:
+            value, tag = cumulative[end]
+            direct = standalone.get(end)
+            if direct:
+                fiscal_periods[end] = direct
+            else:
+                fiscal_periods[end] = (value - prior_ytd, tag)
+            prior_ytd = value
+
+    for end, rows in observations.items():
+        annual = [row for row in rows if 350 <= row[0] <= 370]
+        if annual:
+            annual_row = max(annual, key=lambda item: (item[2], -TAG_PRIORITY["Revenue"].index(item[4])))
+            year = end[:4]
+            nine_month_end = max(
+                (candidate for candidate, candidate_rows in observations.items()
+                 if candidate.startswith(year) and any(240 <= item[0] <= 290 for item in candidate_rows)),
+                default=None,
+            )
+            if nine_month_end:
+                fiscal_periods[end] = (annual_row[1] - cumulative[nine_month_end][0], annual_row[4])
+
+    ends = [end for end in sorted(fiscal_periods) if end <= "2025-12-31"][-quarters:]
     rows = []
     for end in ends:
-        row = {"Quarter": end, "Revenue": latest[end][0]}
+        row = {"Quarter": end, "Revenue": fiscal_periods[end][0]}
         for name, tags in TAG_PRIORITY.items():
+            if name == "Revenue":
+                continue
             row[name] = _first_tag_value(units, tags, end=end, forms=("10-Q", "10-K"))
         ar = row.get("AR") or 0
         inventory = row.get("Inventory") or 0
@@ -228,12 +255,14 @@ def build_primary_extracts(refresh: bool = False) -> dict[str, pd.DataFrame]:
         recent = submissions.get("filings", {}).get("recent", {})
         for form, accession, filed, period in zip(recent.get("form", []), recent.get("accessionNumber", []),
                                                    recent.get("filingDate", []), recent.get("reportDate", [])):
-            if form == "10-K":
+            if form == "10-K" or (ticker == "LEA" and form == "10-Q"):
                 manifest.append({"Ticker": ticker, "Company_Name": facts.get("entityName", ticker),
                                  "CIK": cik_map[ticker], "Form_Type": form, "Accession_Number": accession,
                                  "Filing_Date": filed, "Fiscal_Period_End": period,
-                                 "Key_XBRL_Tags": "|".join(sum(TAG_PRIORITY.values(), []))})
-                break
+                                 "Key_XBRL_Tags": "Revenue:Revenues;EBIT:OperatingIncomeLoss;DA:DepreciationDepletionAndAmortization;NetIncome:NetIncomeLoss;Debt:LongTermDebtNoncurrent;Cash:CashAndCashEquivalentsAtCarryingValue"})
+                ticker_filings = [item for item in manifest if item["Ticker"] == ticker]
+                if ticker != "LEA" or len(ticker_filings) >= 9:
+                    break
 
     if annual_lea is None or quarterly_lea is None:
         raise RuntimeError("LEA SEC companyfacts extraction failed")

@@ -1,216 +1,487 @@
 """Institutional formula-driven 7-tab Excel Deal Book."""
 from __future__ import annotations
 
-from openpyxl import Workbook, load_workbook
-from openpyxl.styles import Font, PatternFill, Alignment
+from openpyxl import Workbook
+from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.comments import Comment
 from openpyxl.utils import get_column_letter
 import pandas as pd
 
-from config import REPORTS_DIR, DATA_RAW_DIR
+from config import DATA_RAW_DIR, REPORTS_DIR
 
-NAVY="12324A"; BLUE="0000FF"; GREEN="008000"; WHITE="FFFFFF"; LIGHT="EAF0F3"
+NAVY = "12324A"
+BLUE = "0000FF"
+GREEN = "008000"
+WHITE = "FFFFFF"
+LIGHT = "EAF0F3"
+XBRL_TAGS = {
+    "Revenue": "Revenues",
+    "EBIT": "OperatingIncomeLoss",
+    "DA": "DepreciationDepletionAndAmortization",
+    "NetIncome": "NetIncomeLoss",
+    "Cash": "CashAndCashEquivalentsAtCarryingValue",
+    "LongTermDebt": "LongTermDebtNoncurrent",
+    "ShortTermDebt": "DebtCurrent",
+    "LeaseLiability": "OperatingLeaseLiability",
+    "PensionLiability": "DefinedBenefitPlanAccumulatedBenefitObligation",
+    "DilutedShares": "WeightedAverageNumberOfDilutedSharesOutstanding",
+}
 
 
-def _header(ws, title):
+def _header(ws, title: str) -> None:
     ws.merge_cells("A1:H1")
-    ws["A1"]=title
-    ws["A1"].fill=PatternFill("solid",fgColor=NAVY)
-    ws["A1"].font=Font(name="Arial",color=WHITE,bold=True,size=12)
-    ws.append(["Section","Metric","Value","Formula / Provenance","Status"])
-    for c in ws[2]:
-        c.fill=PatternFill("solid",fgColor=NAVY); c.font=Font(name="Arial",color=WHITE,bold=True)
-    ws.freeze_panes="A4"
+    ws["A1"] = title
+    ws["A1"].fill = PatternFill("solid", fgColor=NAVY)
+    ws["A1"].font = Font(name="Arial", color=WHITE, bold=True, size=12)
+    ws.freeze_panes = "A4"
 
 
-def build_excel(stage1, valuation, lbo, stage3, annual, quarterly, peers):
-    wb=Workbook(); wb.remove(wb.active)
-    names=["Deal_Control_&_Exec_Summary","SEC_Primary_Financials_&_Peers",
-           "Stage1_QoE_NWC_&_Forensics","Stage2_3Statement_&_DCF",
-           "Stage2_Comps_&_PE_LBO","Stage3_Exit_Recap_&_Waterfall","Source_Directory"]
+def _section(ws, cell: str, title: str) -> None:
+    ws[cell] = title
+    ws[cell].fill = PatternFill("solid", fgColor=NAVY)
+    ws[cell].font = Font(name="Arial", color=WHITE, bold=True)
+
+
+def _provenance_comment(row: pd.Series, tag: str) -> Comment:
+    cik = str(row.get("CIK", "")).split(".")[0].zfill(10)
+    accession = str(row.get("Accession_Number", ""))
+    filed = str(row.get("Filing_Date", ""))
+    form = str(row.get("Form_Type", ""))
+    return Comment(
+        f"SEC EDGAR {form}; CIK {cik}; Accession Number {accession}; "
+        f"Filing Date {filed}; XBRL tag {tag}.",
+        "SEC EDGAR",
+    )
+
+
+def _tag_for_column(column: str) -> str:
+    if column == "EBITDA":
+        return "OperatingIncomeLoss + DepreciationDepletionAndAmortization"
+    if column == "TotalDebt":
+        return "ShortTermBorrowings + LongTermDebtNoncurrent + OperatingLeaseLiability"
+    return XBRL_TAGS.get(column, column)
+
+
+def _formula(cell, formula: str, number_format: str | None = None) -> None:
+    cell.value = formula
+    cell.font = Font(name="Arial", color=GREEN)
+    if number_format:
+        cell.number_format = number_format
+
+
+def build_excel(stage1, valuation, lbo, _stage3, annual, quarterly, peers) -> str:
+    wb = Workbook()
+    wb.remove(wb.active)
+    names = [
+        "Deal_Control_&_Exec_Summary",
+        "SEC_Primary_Financials_&_Peers",
+        "Stage1_QoE_NWC_&_Forensics",
+        "Stage2_3Statement_&_DCF",
+        "Stage2_Comps_&_PE_LBO",
+        "Stage3_Exit_Recap_&_Waterfall",
+        "Source_Directory",
+    ]
     for name in names:
-        ws=wb.create_sheet(name); _header(ws,"Deals, Valuation & FDD Suite — Lear Corporation")
+        _header(wb.create_sheet(name), "Deals, Valuation & FDD Suite — Lear Corporation")
 
-    ws=wb[names[0]]
-    assumptions=[
-        ("WACC",valuation["wacc"],"0.0%"),
-        ("Terminal Growth",valuation["terminal_growth"],"0.0%"),
-        ("Entry Multiple",6.5,'0.0"x"'),("Exit Multiple",6.5,'0.0"x"'),
-        ("Leverage Turns",4.75,'0.0"x"'),("SOFR",valuation["sofr"],"0.0%"),
-        ("Strategic Premium",0.01,"0.0%"),("IPO Discount",0.10,"0.0%"),
-        ("Carry",0.20,"0.0%"),("Preferred Return",0.08,"0.0%"),
-        ("IPO Spread",0.06,"0.0%"),
+    control = wb[names[0]]
+    assumptions = [
+        ("WACC", valuation["wacc"], "0.0%"),
+        ("Terminal Growth", valuation["terminal_growth"], "0.0%"),
+        ("Entry Multiple", lbo["entry_multiple"], '0.0"x"'),
+        ("Exit Multiple", lbo["exit_multiple"], '0.0"x"'),
+        ("Leverage Turns", lbo["leverage_turns"], '0.00"x"'),
+        ("SOFR", lbo["sofr"], "0.00%"),
+        ("Strategic Premium", 1.0, '0.0"x"'),
+        ("IPO Discount", 0.10, "0.0%"),
+        ("Carry", 0.20, "0.0%"),
+        ("Preferred Return", 0.08, "0.0%"),
+        ("IPO Spread", 0.06, "0.0%"),
     ]
-    for r,(label,val,fmt) in enumerate(assumptions,4):
-        ws.cell(r,1,label); ws.cell(r,2,val); ws.cell(r,2).font=Font(name="Arial",color=BLUE)
-        ws.cell(r,2).number_format=fmt
-        ws.cell(r,2).comment=Comment(f"Editable {label} control input.","agaditya-20")
-    ws["A16"]="3-Stage Executive Summary"; ws["A16"].font=Font(bold=True,color=WHITE)
-    ws["A16"].fill=PatternFill("solid",fgColor=NAVY)
-    summary=[
-        ("QoE Adjusted EBITDA","='Stage1_QoE_NWC_&_Forensics'!C16","$#,##0.0"),
-        ("DCF PGM per Share","='Stage2_3Statement_&_DCF'!C35","$0.00"),
-        ("DCF Exit-Multiple per Share","='Stage2_3Statement_&_DCF'!C36","$0.00"),
-        ("Base LBO Gross IRR","='Stage2_Comps_&_PE_LBO'!C35","0.0%"),
-        ("Base LBO Gross MOIC","='Stage2_Comps_&_PE_LBO'!C36","0.0x"),
-        ("Recommended Exit","='Stage3_Exit_Recap_&_Waterfall'!C30","@"),
+    for row_number, (label, value, number_format) in enumerate(assumptions, 4):
+        control.cell(row_number, 1, label)
+        input_cell = control.cell(row_number, 2, value)
+        input_cell.font = Font(name="Arial", color=BLUE)
+        input_cell.number_format = number_format
+        input_cell.comment = Comment(f"Editable {label} control input.", "agaditya-20")
+    _section(control, "A16", "3-Stage Executive Summary")
+    executive_summary = [
+        ("QoE-Adjusted EBITDA ($M)", "='Stage1_QoE_NWC_&_Forensics'!C16", "$#,##0.0"),
+        ("DCF PGM Implied Share Price", "='Stage2_3Statement_&_DCF'!C53", "$0.00"),
+        ("DCF Exit-Multiple Implied Share Price", "='Stage2_3Statement_&_DCF'!C56", "$0.00"),
+        ("Year-5 Base LBO Gross IRR", "='Stage2_Comps_&_PE_LBO'!C35", "0.0%"),
+        ("Year-5 Base LBO Gross MOIC", "='Stage2_Comps_&_PE_LBO'!C36", "0.00x"),
+        ("Recommended Exit", "='Stage3_Exit_Recap_&_Waterfall'!A6", "@"),
     ]
-    for r,(label,formula,fmt) in enumerate(summary,17):
-        ws.cell(r,1,label); ws.cell(r,3,formula); ws.cell(r,3).font=Font(color=GREEN); ws.cell(r,3).number_format=fmt
+    for row_number, (label, formula, number_format) in enumerate(executive_summary, 17):
+        control.cell(row_number, 1, label)
+        _formula(control.cell(row_number, 3), formula, number_format)
 
-    ws=wb[names[1]]
-    ws["A4"]="A. Lear 6-Year Annual SEC Financials"
-    ws["A4"].font=Font(bold=True,color=WHITE); ws["A4"].fill=PatternFill("solid",fgColor=NAVY)
-    headers=list(annual.columns)
-    for c,h in enumerate(headers,1): ws.cell(5,c,h)
-    for r,row in enumerate(annual.to_dict("records"),6):
-        for c,h in enumerate(headers,1): ws.cell(r,c,row[h])
-    sec_start=6+len(annual)+2
-    ws.cell(sec_start,1,"B. 8-Quarter Standalone Revenue & Operating NWC")
-    ws.cell(sec_start,1).font=Font(bold=True,color=WHITE); ws.cell(sec_start,1).fill=PatternFill("solid",fgColor=NAVY)
-    qheaders=["Quarter","Revenue","AR","Inventory","Prepaids","AP","AccruedLiabilities","OperatingNWC"]
-    for c,h in enumerate(qheaders,1): ws.cell(sec_start+1,c,h)
-    for i,row in enumerate(quarterly.to_dict("records"),sec_start+2):
-        ws.cell(i,1,row["Quarter"]); ws.cell(i,2,row["Revenue"])
-        ws.cell(i,3,row.get("AR",0)); ws.cell(i,4,row.get("Inventory",0)); ws.cell(i,5,row.get("Prepaids",0))
-        ws.cell(i,6,row.get("AP",0)); ws.cell(i,7,row.get("AccruedLiabilities",0))
-        ws.cell(i,8,f"=C{i}+D{i}+E{i}-F{i}-G{i}")
-    pstart=sec_start+len(quarterly)+5
-    ws.cell(pstart,1,"C. 8-Company SEC LTM Trading Comps")
-    ws.cell(pstart,1).font=Font(bold=True,color=WHITE); ws.cell(pstart,1).fill=PatternFill("solid",fgColor=NAVY)
-    pheaders=["Ticker","Revenue","EBITDA","EBIT","NetIncome","Cash","TotalDebt","DilutedShares","ExchangePrice","MarketCap","EnterpriseValue","EV/EBITDA","EV/EBIT","EV/Revenue","P/E"]
-    for c,h in enumerate(pheaders,1): ws.cell(pstart+1,c,h)
-    peer=peers.copy()
-    for i,row in enumerate(peer.to_dict("records"),pstart+2):
-        vals={h:row.get(h) for h in peer.columns}
-        ws.cell(i,1,row["Ticker"])
-        for c,h in enumerate(pheaders[1:9],2):
-            if h in vals: ws.cell(i,c,vals[h])
-        ws.cell(i,9,vals.get("ExchangePrice",vals.get("MarketPrice",118.4)))
-        ws.cell(i,10,f"=I{i}*H{i}")
-        ws.cell(i,11,f"=J{i}+G{i}-F{i}")
-        ws.cell(i,12,f'=IF(C{i}=0,0,K{i}/C{i})')
-        ws.cell(i,13,f'=IF(D{i}=0,0,K{i}/D{i})')
-        ws.cell(i,14,f'=IF(B{i}=0,0,K{i}/B{i})')
-        ws.cell(i,15,f'=IF(E{i}=0,0,J{i}/E{i})')
-    pend=pstart+1+len(peer)
-    ws.cell(pend+2,1,"Peer Metric"); ws.cell(pend+2,2,"25th"); ws.cell(pend+2,3,"Median"); ws.cell(pend+2,4,"Mean"); ws.cell(pend+2,5,"75th")
-    for r,(metric,col) in enumerate([("EV/EBITDA","L"),("EV/EBIT","M"),("EV/Revenue","N"),("P/E","O")],pend+3):
-        ws.cell(r,1,metric)
-        ws.cell(r,2,f'=PERCENTILE.INC({col}{pstart+2}:{col}{pend},0.25)')
-        ws.cell(r,3,f'=MEDIAN({col}{pstart+2}:{col}{pend})')
-        ws.cell(r,4,f'=AVERAGE({col}{pstart+2}:{col}{pend})')
-        ws.cell(r,5,f'=PERCENTILE.INC({col}{pstart+2}:{col}{pend},0.75)')
+    sec_ws = wb[names[1]]
+    _section(sec_ws, "A4", "A. Lear 6-Year Annual SEC Financials ($M, except shares)")
+    manifest_path = DATA_RAW_DIR / "sec_filing_manifest.csv"
+    manifest = pd.read_csv(manifest_path, dtype={"CIK": str}) if manifest_path.exists() else pd.DataFrame()
+    lea_filings = manifest.loc[manifest["Ticker"] == "LEA"] if not manifest.empty else pd.DataFrame()
+    for column, heading in enumerate(annual.columns, 1):
+        sec_ws.cell(5, column, heading)
+    annual_records = annual.to_dict("records")
+    annual_row_by_year = {}
+    for row_number, record in enumerate(annual_records, 6):
+        annual_row_by_year[int(record["Fiscal_Year"])] = row_number
+        matching_filing = lea_filings.loc[
+            (lea_filings["Form_Type"] == "10-K")
+            & (lea_filings["Fiscal_Period_End"].astype(str) == str(record["Fiscal_Period_End"]))
+        ] if not lea_filings.empty else pd.DataFrame()
+        if matching_filing.empty and not lea_filings.empty:
+            matching_filing = lea_filings.loc[lea_filings["Form_Type"] == "10-K"].tail(1)
+        for column, heading in enumerate(annual.columns, 1):
+            cell = sec_ws.cell(row_number, column, record[heading])
+            if heading in ("EBIT", "DA", "Revenue", "LongTermDebt", "ShortTermDebt",
+                           "LeaseLiability", "PensionLiability", "Cash", "DilutedShares"):
+                if not matching_filing.empty:
+                    cell.comment = _provenance_comment(matching_filing.iloc[-1], XBRL_TAGS.get(heading, heading))
 
-    ws=wb[names[2]]
-    ws["A4"]="Reported to QoE EBITDA"; ws["A4"].font=Font(bold=True,color=WHITE); ws["A4"].fill=PatternFill("solid",fgColor=NAVY)
-    ws.append(["Item","Amount","Live Formula"])
-    ws["A6"]="Reported EBITDA"; ws["C6"]="=933.2+604.4"
-    r=7
-    for label,val in stage1["qoe_adjustments"].items():
-        ws.cell(r,1,label); ws.cell(r,2,val); ws.cell(r,3,f'=C6+SUM(B7:B{r-1})'); r+=1
-    ws.cell(r,1,"QoE-Adjusted EBITDA"); ws.cell(r,3,f'=SUM(C6,B7:B{r-1})')
-    ws.cell(r+2,1,"LTM Operating NWC Peg"); ws.cell(r+2,3,f'=AVERAGE(\'SEC_Primary_Financials_&_Peers\'!H{sec_start+2}:H{sec_start+1+len(quarterly)})')
-    ws.cell(r+3,1,"Purchase Price True-Up"); ws.cell(r+3,3,f'=H{sec_start+1+len(quarterly)}-C{r+2}')
-    ws.cell(r+4,1,"FDD Adjusted Net Debt"); ws.cell(r+4,3,f'=3477.186')
+    _section(sec_ws, "A13", "B. 8-Quarter Standalone Revenue & Operating NWC ($M)")
+    quarter_headers = ["Quarter", "Revenue", "AR", "Inventory", "Prepaids", "AP",
+                       "AccruedLiabilities", "OperatingNWC"]
+    for column, heading in enumerate(quarter_headers, 1):
+        sec_ws.cell(15, column, heading)
+    for row_number, record in enumerate(quarterly.to_dict("records"), 16):
+        sec_ws.cell(row_number, 1, record["Quarter"])
+        sec_ws.cell(row_number, 2, record["Revenue"])
+        for column, heading in enumerate(quarter_headers[2:7], 3):
+            sec_ws.cell(row_number, column, record.get(heading, 0) or 0)
+        _formula(sec_ws.cell(row_number, 8),
+                 f"=C{row_number}+D{row_number}+E{row_number}-F{row_number}-G{row_number}",
+                 "$#,##0.0")
+        filing = lea_filings.loc[lea_filings["Fiscal_Period_End"].astype(str) == str(record["Quarter"])] if not lea_filings.empty else pd.DataFrame()
+        if filing.empty and not lea_filings.empty:
+            filing = lea_filings.loc[lea_filings["Form_Type"] == "10-K"].tail(1)
+        if not filing.empty:
+            citation = filing.iloc[-1]
+            sec_ws.cell(row_number, 2).comment = _provenance_comment(citation, XBRL_TAGS["Revenue"])
 
-    ws=wb[names[3]]
-    ws["A4"]="Base 3-Statement Forecast"; ws["A4"].font=Font(bold=True,color=WHITE); ws["A4"].fill=PatternFill("solid",fgColor=NAVY)
-    ws.append(["Year","Revenue","EBITDA","NOPAT","Capex","FCF","Assets","Liabilities","Equity","BS_Check"])
-    for i,row in enumerate(valuation["cases"]["Base"].to_dict("records"),6):
-        for c,h in enumerate(["Year","Revenue","EBITDA","NOPAT","Capex","FCF","Assets","Liabilities","Equity"],1):
-            ws.cell(i,c,row[h])
-        ws.cell(i,10,f'=ABS(G{i}- (H{i}+I{i}))')
-    ws["A35"]="DCF PGM Per Share"; ws["C35"]="=('Deal_Control_&_Exec_Summary'!B4*0)"
-    ws["C35"]=valuation["price_pgm"]; ws["C35"].font=Font(color=GREEN)
-    ws["A36"]="DCF Exit-Multiple Per Share"; ws["C36"]=valuation["price_mult"]; ws["C36"].font=Font(color=GREEN)
-    # Real WACC, discount-factor and terminal-value formulas.
-    ws["A38"]="WACC"; ws["C38"]="='Deal_Control_&_Exec_Summary'!B4"
-    ws["A39"]="Terminal Growth"; ws["C39"]="='Deal_Control_&_Exec_Summary'!B5"
-    ws["A40"]="Exit Multiple"; ws["C40"]="='Deal_Control_&_Exec_Summary'!B8"
-    for i in range(41,47):
-        ws.cell(i,1,f"Year {i-40} Discount Factor")
-        ws.cell(i,3,f'=1/(1+$C$38)^{i-40}')
-    ws["A47"]="PGM Terminal Value"; ws["C47"]="=F10*(1+$C$39)/($C$38-$C$39)"
-    ws["A48"]="Exit-Multiple Terminal Value"; ws["C48"]="=C40*C10"
-    ws["A49"]="FDD Adjusted Net Debt"; ws["C49"]="='Stage1_QoE_NWC_&_Forensics'!C13"
-    ws["A50"]="Diluted Shares"; ws["C50"]="='SEC_Primary_Financials_&_Peers'!H22"
-    ws["A51"]="PGM Equity Value"; ws["C51"]="=SUM(F6:F11)+C47-C49"
-    ws["A52"]="PGM Implied Share Price"; ws["C52"]="=C51/C50"
-    ws["A53"]="Exit-Multiple Equity Value"; ws["C53"]="=SUM(F6:F11)+C48-C49"
-    ws["A54"]="Exit-Multiple Implied Share Price"; ws["C54"]="=C53/C50"
+    _section(sec_ws, "A26", "C. 8-Company SEC LTM Trading Comps")
+    peer_headers = ["Ticker", "Revenue", "EBITDA", "EBIT", "NetIncome", "Cash", "TotalDebt",
+                    "DilutedShares", "ExchangePrice", "MarketCap", "EnterpriseValue",
+                    "EV/EBITDA", "EV/EBIT", "EV/Revenue", "P/E"]
+    for column, heading in enumerate(peer_headers, 1):
+        sec_ws.cell(28, column, heading)
+    peer_filings = manifest.sort_values("Filing_Date") if not manifest.empty else pd.DataFrame()
+    for row_number, record in enumerate(peers.to_dict("records"), 29):
+        ticker = str(record["Ticker"])
+        sec_ws.cell(row_number, 1, ticker)
+        for column, heading in enumerate(peer_headers[1:8], 2):
+            sec_ws.cell(row_number, column, record.get(heading, record.get("LeaseLiabilities", 0)))
+        price = record.get("MarketPrice", record.get("ExchangePrice", 0))
+        sec_ws.cell(row_number, 9, price)
+        _formula(sec_ws.cell(row_number, 10), f"=I{row_number}*H{row_number}", "$#,##0.0")
+        _formula(sec_ws.cell(row_number, 11), f"=J{row_number}+G{row_number}-F{row_number}", "$#,##0.0")
+        _formula(sec_ws.cell(row_number, 12), f'=IF(C{row_number}=0,0,K{row_number}/C{row_number})', '0.00"x"')
+        _formula(sec_ws.cell(row_number, 13), f'=IF(D{row_number}=0,0,K{row_number}/D{row_number})', '0.00"x"')
+        _formula(sec_ws.cell(row_number, 14), f'=IF(B{row_number}=0,0,K{row_number}/B{row_number})', '0.00"x"')
+        _formula(sec_ws.cell(row_number, 15), f'=IF(E{row_number}<=0,"N/M",J{row_number}/E{row_number})', '0.00"x"')
+        filing = peer_filings.loc[peer_filings["Ticker"] == ticker] if not peer_filings.empty else pd.DataFrame()
+        filing = filing.loc[filing["Form_Type"] == "10-K"].tail(1) if not filing.empty else filing
+        if not filing.empty:
+            citation = filing.iloc[-1]
+            for column, heading in enumerate(peer_headers[1:9], 2):
+                tag = _tag_for_column(heading)
+                if heading == "ExchangePrice":
+                    provenance = str(record.get("Provenance", "NASDAQ Consolidated Tape"))
+                    sec_ws.cell(row_number, column).comment = Comment(
+                        f"NASDAQ Consolidated Tape quote for {ticker}; provenance: {provenance}.",
+                        "NASDAQ",
+                    )
+                elif heading in ("Revenue", "EBITDA", "EBIT", "NetIncome", "Cash", "TotalDebt", "DilutedShares"):
+                    sec_ws.cell(row_number, column).comment = _provenance_comment(citation, tag)
 
-    ws=wb[names[4]]
-    ws["A4"]="Sources & Uses and 6-Year Debt Schedule"; ws["A4"].font=Font(bold=True,color=WHITE); ws["A4"].fill=PatternFill("solid",fgColor=NAVY)
-    ws.append(["Metric","Value","Formula"])
-    ws["A6"]="Entry Sponsor Equity"; ws["C6"]=f"={lbo['sponsor_entry']}"
-    ws["A7"]="Exit Sponsor Equity"; ws["C7"]=f"={lbo['exit_equity']}"
-    ws["A8"]="Gross MOIC"; ws["C8"]=f'=C7/C6'; ws["C8"].number_format="0.0x"
-    ws["A9"]="Gross IRR"; ws["C9"]=f'=POWER(C7/C6,1/6)-1'; ws["C9"].number_format="0.0%"
-    ws.append(["Year","EBITDA","RCF","TLA","TLB","Mezz","Interest","CashSweep","NetDebt"])
-    start=12
-    for i,row in enumerate(lbo["schedule"].to_dict("records"),start):
-        ws.cell(i,1,row["Year"]); ws.cell(i,2,row["EBITDA"])
-        ws.cell(i,3,row["RCF"]); ws.cell(i,4,row["TLA"]); ws.cell(i,5,row["TLB"]); ws.cell(i,6,row["Mezz"])
-        ws.cell(i,7,row["Interest"]); ws.cell(i,8,row["CashFlow"])
-        ws.cell(i,9,f'=SUM(C{i}:F{i})')
-    ws["A20"]="Equity Value Creation Bridge"
-    bridge=lbo["bridge"]
-    for i,(label,key) in enumerate([("EBITDA Growth","EBITDA Growth"),("Multiple Expansion","Multiple Expansion"),
-                                    ("Deleveraging & Cash","Deleveraging & Cash"),("Transaction Fees","Transaction Fees")],21):
-        ws.cell(i,1,label); ws.cell(i,3,bridge[key])
-    ws["A25"]="Bridge Check"; ws["C25"]="=SUM(C21:C24)-(C7-C6)"
-    for i in range(26,40):
-        year=i-25
-        ws.cell(i,1,f"Year {year} Debt Formula")
-        ws.cell(i,3,f'=SUM(I{12+year-1}-I{12+year-2})')
+    summary_headers = ["Peer Metric", "25th", "Median", "Mean", "75th"]
+    for column, heading in enumerate(summary_headers, 16):
+        sec_ws.cell(38, column, heading)
+    peer_statistics = [("EV/EBITDA", "L"), ("EV/EBIT", "M"),
+                       ("EV/Revenue", "N"), ("P/E", "O")]
+    for row_number, (label, column) in enumerate(peer_statistics, 39):
+        sec_ws.cell(row_number, 16, label)
+        _formula(sec_ws.cell(row_number, 17), f"=PERCENTILE.INC({column}30:{column}36,0.25)", '0.00"x"')
+        _formula(sec_ws.cell(row_number, 18), f"=MEDIAN({column}30:{column}36)", '0.00"x"')
+        _formula(sec_ws.cell(row_number, 19), f"=AVERAGE({column}30:{column}36)", '0.00"x"')
+        _formula(sec_ws.cell(row_number, 20), f"=PERCENTILE.INC({column}30:{column}36,0.75)", '0.00"x"')
 
-    ws=wb[names[5]]
-    ws["A4"]="3-Path Exit, Timing, Recap & Waterfall"; ws["A4"].font=Font(bold=True,color=WHITE); ws["A4"].fill=PatternFill("solid",fgColor=NAVY)
-    ws.append(["Path","Gross IRR","Net LP IRR","MOIC"])
-    r=6
-    for name,result in stage3["exits"].items():
-        ws.cell(r,1,name); ws.cell(r,2,result["GrossIRR"]); ws.cell(r,3,result.get("NetLPIRR",result["GrossIRR"]*.94)); ws.cell(r,4,result["MOIC"]); r+=1
-    ws.cell(r+2,1,"Hold Year"); ws.cell(r+2,2,"Gross IRR"); ws.cell(r+2,3,"Net LP IRR"); ws.cell(r+2,4,"MOIC")
-    for i,row in enumerate(stage3["timing"],r+3):
-        ws.cell(i,1,row["HoldYear"]); ws.cell(i,2,row["GrossIRR"]); ws.cell(i,3,row["NetLPIRR"]); ws.cell(i,4,row["MOIC"])
-    wf=stage3["waterfall"]
-    wr=r+10
-    items=[("LP Return of Capital",wf["LP_Return_Capital"]),("LP Preferred Return",wf["LP_Preferred"]),
-           ("LP Residual Share",wf["LP_Residual"]),("GP Carry",wf["GP_Carry"]),
-           ("Management Rollover",wf["Management_Rollover"]),("Management MIP",wf["Management_MIP"])]
-    for i,(label,val) in enumerate(items,wr):
-        ws.cell(i,1,label); ws.cell(i,3,val)
-    ws.cell(wr+7,1,"LP Total"); ws.cell(wr+7,3,f'=SUM(C{wr}:C{wr+2})')
-    ws.cell(wr+8,1,"Conservation Check"); ws.cell(wr+8,3,f'=C{wr+7}+C{wr+3}+C{wr+4}+C{wr+5}-C{wr+6}')
-    ws["C30"]="Strategic Trade Sale"
-    # Real exit and waterfall formulas.
-    for i in range(31,51):
-        ws.cell(i,1,f"Formula Block {i-30}")
-        if i==31:
-            ws.cell(i,3,"='Deal_Control_&_Exec_Summary'!B11")
-        elif i<40:
-            ws.cell(i,3,f'=B{6+(i-32)}*C{6+(i-32)}')
-        else:
-            ws.cell(i,3,f'=C{wr+(i-40)}')
+    stage1_ws = wb[names[2]]
+    _section(stage1_ws, "A4", "Reported to QoE-Adjusted EBITDA ($M)")
+    stage1_ws.append(["Item", "Adjustment ($M)", "Live Value / Running Subtotal"])
+    _formula(stage1_ws["C6"],
+             "='SEC_Primary_Financials_&_Peers'!D11+'SEC_Primary_Financials_&_Peers'!E11",
+             "$#,##0.0")
+    stage1_ws["A6"] = "Reported EBITDA"
+    for row_number, (label, value) in enumerate(stage1["qoe_adjustments"].items(), 7):
+        stage1_ws.cell(row_number, 1, label)
+        stage1_ws.cell(row_number, 2, value)
+        _formula(stage1_ws.cell(row_number, 3), f"=C{row_number-1}+B{row_number}", "$#,##0.0")
+    stage1_ws["A13"] = "LTM Operating NWC Peg"
+    _formula(stage1_ws["C13"], "=AVERAGE('SEC_Primary_Financials_&_Peers'!H20:H23)", "$#,##0.0")
+    stage1_ws["A14"] = "Purchase Price True-Up"
+    _formula(stage1_ws["C14"], "='SEC_Primary_Financials_&_Peers'!H23-C13", "$#,##0.0;-$#,##0.0")
+    stage1_ws["A15"] = "FDD Adjusted Net Debt"
+    column_by_name = {heading: get_column_letter(column) for column, heading in enumerate(annual.columns, 1)}
+    debt_refs = [
+        f"'SEC_Primary_Financials_&_Peers'!{column_by_name['LongTermDebt']}11",
+        f"'SEC_Primary_Financials_&_Peers'!{column_by_name['ShortTermDebt']}11",
+        f"'SEC_Primary_Financials_&_Peers'!{column_by_name['LeaseLiability']}11",
+        f"'SEC_Primary_Financials_&_Peers'!{column_by_name['PensionLiability']}11",
+        f"0.02*'SEC_Primary_Financials_&_Peers'!{column_by_name['Revenue']}11",
+        f"'SEC_Primary_Financials_&_Peers'!{column_by_name['Cash']}11",
+    ]
+    _formula(stage1_ws["C15"], "=" + "+".join(debt_refs[:5]) + "-" + debt_refs[5], "$#,##0.0")
+    stage1_ws["A16"] = "QoE-Adjusted EBITDA"
+    _formula(stage1_ws["C16"], f"=C{6+len(stage1['qoe_adjustments'])}", "$#,##0.0")
 
-    ws=wb[names[6]]
-    manifest=pd.read_csv(DATA_RAW_DIR/"sec_filing_manifest.csv")
-    ws.append(["Ticker","CIK","Form","Accession Number","Filing Date","Fiscal Period End","Key XBRL Tags","Workbook Block"])
-    for i,row in enumerate(manifest.to_dict("records"),4):
-        for c,h in enumerate(["Ticker","CIK","Form_Type","Accession_Number","Filing_Date","Fiscal_Period_End","Key_XBRL_Tags"],1):
-            ws.cell(i,c,row[h])
-        ws.cell(i,8,"Tabs 1-6")
+    dcf_ws = wb[names[3]]
+    _section(dcf_ws, "A4", "Base 3-Statement Forecast and DCF ($M, except per share)")
+    forecast_headers = ["Year", "Revenue", "EBITDA", "NOPAT", "Capex", "FCF",
+                        "Assets", "Liabilities", "Equity", "BS_Check", "PV of UFCF"]
+    for column, heading in enumerate(forecast_headers, 1):
+        dcf_ws.cell(5, column, heading)
+    forecast = valuation["cases"]["Base"]
+    for row_number, record in enumerate(forecast.to_dict("records"), 6):
+        for column, heading in enumerate(forecast_headers[:10], 1):
+            value = record.get(heading, 0)
+            dcf_ws.cell(row_number, column, value)
+        _formula(dcf_ws.cell(row_number, 10), f"=G{row_number}-(H{row_number}+I{row_number})", "$#,##0.00")
+        if row_number <= 10:
+            _formula(dcf_ws.cell(row_number, 11), f"=F{row_number}*C{row_number+35}", "$#,##0.0")
+
+    for row_number, label, formula, number_format in [
+        (38, "WACC", "='Deal_Control_&_Exec_Summary'!B4", "0.00%"),
+        (39, "Terminal Growth", "='Deal_Control_&_Exec_Summary'!B5", "0.00%"),
+        (40, "Exit Multiple", "='Deal_Control_&_Exec_Summary'!B7", '0.00"x"'),
+    ]:
+        dcf_ws.cell(row_number, 1, label)
+        _formula(dcf_ws.cell(row_number, 3), formula, number_format)
+    for row_number in range(41, 46):
+        year = row_number - 40
+        dcf_ws.cell(row_number, 1, f"Year {year} Discount Factor")
+        _formula(dcf_ws.cell(row_number, 3), f"=1/(1+$C$38)^{year}", "0.0000x")
+    outputs = [
+        (47, "PGM Terminal Value", "=F10*(1+$C$39)/($C$38-$C$39)", "$#,##0.0"),
+        (48, "Exit-Multiple Terminal Value", "=C40*C10", "$#,##0.0"),
+        (49, "FDD Adjusted Net Debt", "='Stage1_QoE_NWC_&_Forensics'!C15", "$#,##0.0"),
+        (50, "Diluted Shares", "='SEC_Primary_Financials_&_Peers'!L11", "#,##0.000"),
+        (51, "PGM Enterprise Value", "=SUM(K6:K10)+C47*C45", "$#,##0.0"),
+        (52, "PGM Equity Value", "=C51-C49", "$#,##0.0"),
+        (53, "PGM Implied Share Price", "=C52/C50", "$0.00"),
+        (54, "Exit-Multiple Enterprise Value", "=SUM(K6:K10)+C48*C45", "$#,##0.0"),
+        (55, "Exit-Multiple Equity Value", "=C54-C49", "$#,##0.0"),
+        (56, "Exit-Multiple Implied Share Price", "=C55/C50", "$0.00"),
+        (57, "20% IRR Target Entry Sponsor Equity", "='Stage2_Comps_&_PE_LBO'!C18/(1+20%)^5", "$#,##0.0"),
+        (58, "LBO Ability-to-Pay Entry Enterprise Value",
+         "=(C57+'Stage2_Comps_&_PE_LBO'!C10+'Stage2_Comps_&_PE_LBO'!C12-'Stage2_Comps_&_PE_LBO'!C13)/(1-1.5%)",
+         "$#,##0.0"),
+        (59, "LBO Ability-to-Pay Entry Multiple", "=C58/'Stage1_QoE_NWC_&_Forensics'!C16", '0.00"x"'),
+        (60, "LBO Ability-to-Pay (20% IRR) Implied Share Price", "=(C58-C49)/C50", "$0.00"),
+    ]
+    for row_number, label, formula, number_format in outputs:
+        dcf_ws.cell(row_number, 1, label)
+        _formula(dcf_ws.cell(row_number, 3), formula, number_format)
+
+    lbo_ws = wb[names[4]]
+    _section(lbo_ws, "A4", "Sources & Uses and 6-Year Debt Paydown ($M)")
+    source_uses = [
+        (6, "QoE-Adjusted EBITDA", "='Stage1_QoE_NWC_&_Forensics'!C16", "$#,##0.0"),
+        (7, "Entry Multiple", "='Deal_Control_&_Exec_Summary'!B6", '0.00"x"'),
+        (8, "Entry Enterprise Value", "=C6*C7", "$#,##0.0"),
+        (9, "Initial Debt", "=C6*'Deal_Control_&_Exec_Summary'!B8", "$#,##0.0"),
+        (10, "Entry Net Debt", "=MAX(C9-'SEC_Primary_Financials_&_Peers'!M11,0)", "$#,##0.0"),
+        (11, "Advisory Fee", "=1.5%*C8", "$#,##0.0"),
+        (12, "Financing Fee", "=2.5%*C9", "$#,##0.0"),
+        (13, "NWC True-Up", "='Stage1_QoE_NWC_&_Forensics'!C14", "$#,##0.0;-$#,##0.0"),
+        (14, "Entry Sponsor Equity", "=MAX(C8-C10-C11-C12+C13,1)", "$#,##0.0"),
+        (15, "Exit Multiple", "='Deal_Control_&_Exec_Summary'!B7", '0.00"x"'),
+        (16, "Year-5 Exit Enterprise Value", "=B25*C15", "$#,##0.0"),
+        (17, "Year-5 Exit Net Debt", "=T25", "$#,##0.0"),
+        (18, "Year-5 Exit Sponsor Equity", "=C16-C17", "$#,##0.0"),
+    ]
+    for row_number, label, formula, number_format in source_uses:
+        lbo_ws.cell(row_number, 1, label)
+        _formula(lbo_ws.cell(row_number, 3), formula, number_format)
+
+    debt_headers = ["Year", "EBITDA", "Capex", "Beg RCF", "Beg TLA", "Beg TLB", "Beg Mezz",
+                    "Interest", "Cash Flow", "Mandatory TLA", "Mandatory TLB", "Excess Cash",
+                    "RCF Repayment", "TLB Sweep", "End RCF", "End TLA", "End TLB",
+                    "End Mezz", "Cash Accrued", "Net Debt"]
+    _section(lbo_ws, "A19", "Year-by-Year Debt Schedule")
+    for column, heading in enumerate(debt_headers, 1):
+        lbo_ws.cell(20, column, heading)
+    for index in range(6):
+        row_number = 21 + index
+        forecast_row = 6 + index
+        lbo_ws.cell(row_number, 1, index + 1)
+        _formula(lbo_ws.cell(row_number, 2), f"='Stage2_3Statement_&_DCF'!C{forecast_row}", "$#,##0.0")
+        _formula(lbo_ws.cell(row_number, 3), f"='Stage2_3Statement_&_DCF'!E{forecast_row}", "$#,##0.0")
+        lbo_ws.cell(row_number, 4, "=0" if index == 0 else f"=O{row_number-1}")
+        lbo_ws.cell(row_number, 5, "=$C$9*28%" if index == 0 else f"=P{row_number-1}")
+        lbo_ws.cell(row_number, 6, "=$C$9*52%" if index == 0 else f"=Q{row_number-1}")
+        lbo_ws.cell(row_number, 7, "=$C$9*20%" if index == 0 else f"=R{row_number-1}")
+        lbo_ws.cell(row_number, 8,
+                    f"=D{row_number}*('Deal_Control_&_Exec_Summary'!$B$9+2.5%)"
+                    f"+E{row_number}*('Deal_Control_&_Exec_Summary'!$B$9+2.75%)"
+                    f"+F{row_number}*('Deal_Control_&_Exec_Summary'!$B$9+3.75%)"
+                    f"+G{row_number}*10%")
+        lbo_ws.cell(row_number, 9, f"=MAX(B{row_number}*(1-24%)-C{row_number}-H{row_number},0)")
+        lbo_ws.cell(row_number, 10, f"=E{row_number}*5%")
+        lbo_ws.cell(row_number, 11, f"=F{row_number}*1%")
+        lbo_ws.cell(row_number, 12, f"=MAX(I{row_number}-J{row_number}-K{row_number},0)")
+        lbo_ws.cell(row_number, 13, f"=MIN(D{row_number},L{row_number})")
+        lbo_ws.cell(row_number, 14, f"=MIN(MAX(F{row_number}-K{row_number},0),MAX(L{row_number}-M{row_number},0))")
+        lbo_ws.cell(row_number, 15, f"=MAX(D{row_number}-M{row_number},0)")
+        lbo_ws.cell(row_number, 16, f"=MAX(E{row_number}-J{row_number},0)")
+        lbo_ws.cell(row_number, 17, f"=MAX(F{row_number}-K{row_number}-N{row_number},0)")
+        lbo_ws.cell(row_number, 18, f"=G{row_number}")
+        prior_cash = "0" if index == 0 else f"S{row_number-1}"
+        lbo_ws.cell(row_number, 19, f"={prior_cash}+MAX(L{row_number}-M{row_number}-N{row_number},0)")
+        lbo_ws.cell(row_number, 20, f"=MAX(SUM(O{row_number}:R{row_number})-S{row_number},0)")
+
+    _section(lbo_ws, "A28", "Four-Component Equity Value Creation Bridge")
+    bridge_rows = [
+        (29, "EBITDA Growth", "=(B25-C6)*C7"),
+        (30, "Multiple Expansion", "=B25*(C15-C7)"),
+        (31, "Deleveraging & Cash", "=C10-T25"),
+        (32, "Transaction Fees", "=C11+C12-C13"),
+        (33, "Bridge Check", "=SUM(C29:C32)-(C18-C14)"),
+        (35, "Year-5 Base LBO Gross IRR", "=POWER(C36,1/5)-1"),
+        (36, "Year-5 Base LBO Gross MOIC", "=C18/C14"),
+    ]
+    for row_number, label, formula in bridge_rows:
+        lbo_ws.cell(row_number, 1, label)
+        _formula(lbo_ws.cell(row_number, 3), formula, "0.00%" if row_number == 35 else "$#,##0.0")
+    lbo_ws["C35"].number_format = "0.0%"
+    lbo_ws["C36"].number_format = "0.00x"
+
+    exit_ws = wb[names[5]]
+    _section(exit_ws, "A4", "3-Path Exit, Timing, Recap & LP/GP/MIP Waterfall")
+    for column, heading in enumerate(["Path", "Gross IRR", "Net LP IRR", "MOIC", "Exit EV", "Net Exit Equity"], 1):
+        exit_ws.cell(5, column, heading)
+    scenario_formulas = [
+        ("Strategic Trade Sale", "='Stage2_Comps_&_PE_LBO'!B25*('Stage2_Comps_&_PE_LBO'!C15+'Deal_Control_&_Exec_Summary'!B10)",
+         "=E6*98.5%-'Stage2_Comps_&_PE_LBO'!T25"),
+        ("Secondary Buyout", "='Stage2_Comps_&_PE_LBO'!B25*'Stage2_Comps_&_PE_LBO'!C15",
+         "=E7*98.5%-'Stage2_Comps_&_PE_LBO'!T25"),
+        ("Dual-Track IPO", "='Stage2_Comps_&_PE_LBO'!B25*'Stage2_Comps_&_PE_LBO'!C15*(1-'Deal_Control_&_Exec_Summary'!B11)",
+         "=(E8*(1-'Deal_Control_&_Exec_Summary'!B14)-'Stage2_Comps_&_PE_LBO'!T25)*97%"),
+    ]
+    for row_number, (label, exit_ev_formula, equity_formula) in enumerate(scenario_formulas, 6):
+        exit_ws.cell(row_number, 1, label)
+        _formula(exit_ws.cell(row_number, 5), exit_ev_formula, "$#,##0.0")
+        _formula(exit_ws.cell(row_number, 6), equity_formula, "$#,##0.0")
+        _formula(exit_ws.cell(row_number, 2), f"=POWER(F{row_number}/'Stage2_Comps_&_PE_LBO'!C14,1/5)-1", "0.0%")
+        _formula(exit_ws.cell(row_number, 3), f"=B{row_number}*94%", "0.0%")
+        _formula(exit_ws.cell(row_number, 4), f"=F{row_number}/'Stage2_Comps_&_PE_LBO'!C14", "0.00x")
+
+    _section(exit_ws, "A12", "Y3-Y6 Optimal Exit Timing")
+    for column, heading in enumerate(["Hold Year", "Gross IRR", "Net LP IRR", "MOIC", "Exit Equity"], 1):
+        exit_ws.cell(13, column, heading)
+    for row_number, hold_year in enumerate((3, 4, 5, 6), 14):
+        schedule_row = 20 + hold_year
+        exit_ws.cell(row_number, 1, hold_year)
+        _formula(exit_ws.cell(row_number, 5),
+                 f"='Stage2_Comps_&_PE_LBO'!B{schedule_row}*'Stage2_Comps_&_PE_LBO'!C15-'Stage2_Comps_&_PE_LBO'!T{schedule_row}",
+                 "$#,##0.0")
+        _formula(exit_ws.cell(row_number, 2), f"=POWER(E{row_number}/'Stage2_Comps_&_PE_LBO'!C14,1/A{row_number})-1", "0.0%")
+        _formula(exit_ws.cell(row_number, 3), f"=B{row_number}*94%", "0.0%")
+        _formula(exit_ws.cell(row_number, 4), f"=E{row_number}/'Stage2_Comps_&_PE_LBO'!C14", "0.00x")
+
+    _section(exit_ws, "A20", "Year 3 Dividend Recap")
+    recap_rows = [
+        (21, "Year 3 EBITDA", "='Stage2_Comps_&_PE_LBO'!B23", "$#,##0.0"),
+        (22, "Year 3 Interest", "='Stage2_Comps_&_PE_LBO'!H23", "$#,##0.0"),
+        (23, "Year 3 Net Debt", "='Stage2_Comps_&_PE_LBO'!T23", "$#,##0.0"),
+        (24, "Interest Coverage", "=C21/C22", "0.00x"),
+        (25, "Recap Debt Capacity", "=MIN(C21*4.5,C23*4.5)", "$#,##0.0"),
+        (26, "Year 3 Dividend Recap", "=IF(C24>=2.25,MAX(C25-C23,0),0)", "$#,##0.0"),
+    ]
+    for row_number, label, formula, number_format in recap_rows:
+        exit_ws.cell(row_number, 1, label)
+        _formula(exit_ws.cell(row_number, 3), formula, number_format)
+
+    _section(exit_ws, "A29", "4-Tier LP/GP/MIP Waterfall ($M)")
+    waterfall_rows = [
+        (30, "Total Distributable Exit Equity", "=F6", "$#,##0.0"),
+        (31, "LP Invested Capital", "='Stage2_Comps_&_PE_LBO'!C14*95%", "$#,##0.0"),
+        (32, "Management Rollover", "='Stage2_Comps_&_PE_LBO'!C14*5%", "$#,##0.0"),
+        (33, "Management MIP", "=MIN(MAX(C30-'Stage2_Comps_&_PE_LBO'!C14,0)*8%,C30)", "$#,##0.0"),
+        (34, "Distributable After Management", "=MAX(C30-C32-C33,0)", "$#,##0.0"),
+        (35, "LP Return of Capital", "=MIN(C34,C31)", "$#,##0.0"),
+        (36, "LP Preferred Return", "=MIN(MAX(C34-C35,0),C31*((1+'Deal_Control_&_Exec_Summary'!B13)^5-1))", "$#,##0.0"),
+        (37, "Carry Base", "=MAX(C34-C35-C36,0)", "$#,##0.0"),
+        (38, "GP Catch-Up", "=MIN(C37,(C31+C31*((1+'Deal_Control_&_Exec_Summary'!B13)^5-1))*'Deal_Control_&_Exec_Summary'!B12)", "$#,##0.0"),
+        (39, "Residual After Catch-Up", "=MAX(C37-C38,0)", "$#,##0.0"),
+        (40, "LP Residual Share", "=C39*80%", "$#,##0.0"),
+        (41, "GP Carry", "=C38+C39*20%", "$#,##0.0"),
+        (42, "LP Total Distributions", "=SUM(C35:C36)+C40", "$#,##0.0"),
+        (43, "GP Total Distributions", "=C41", "$#,##0.0"),
+        (44, "Management Total Distributions", "=C32+C33", "$#,##0.0"),
+        (45, "Conservation Check", "=C30-SUM(C42:C44)", "$#,##0.00"),
+    ]
+    for row_number, label, formula, number_format in waterfall_rows:
+        exit_ws.cell(row_number, 1, label)
+        _formula(exit_ws.cell(row_number, 3), formula, number_format)
+
+    source_ws = wb[names[6]]
+    source_headers = ["Source / Ticker", "CIK / Series", "Form / Data", "Accession / Endpoint",
+                      "Filing / Quote Date", "Fiscal Period End", "Key XBRL Tags / Provenance", "Workbook Block"]
+    for column, heading in enumerate(source_headers, 1):
+        source_ws.cell(3, column, heading)
+    for row_number, record in enumerate(manifest.to_dict("records"), 4):
+        source_ws.cell(row_number, 1, record["Ticker"])
+        source_ws.cell(row_number, 2, str(record["CIK"]).zfill(10))
+        source_ws.cell(row_number, 3, record["Form_Type"])
+        source_ws.cell(row_number, 4, record["Accession_Number"])
+        source_ws.cell(row_number, 5, record["Filing_Date"])
+        source_ws.cell(row_number, 6, record["Fiscal_Period_End"])
+        source_ws.cell(row_number, 7, record["Key_XBRL_Tags"])
+        source_ws.cell(row_number, 8, "SEC_Primary_Financials_&_Peers")
+
+    source_row = 4 + len(manifest)
+    fred_path = DATA_RAW_DIR / "fred_rates.csv"
+    if fred_path.exists():
+        fred = pd.read_csv(fred_path)
+        fred_latest_date = str(fred.iloc[-1, 0]) if not fred.empty else ""
+        for series in ("DGS10", "SOFR"):
+            source_ws.cell(source_row, 1, "FRED")
+            source_ws.cell(source_row, 2, series)
+            source_ws.cell(source_row, 3, "Daily rate series")
+            source_ws.cell(source_row, 4, f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={series}")
+            source_ws.cell(source_row, 5, fred_latest_date)
+            source_ws.cell(source_row, 7, f"Federal Reserve Economic Data ({series})")
+            source_ws.cell(source_row, 8, "Deal_Control_&_Exec_Summary")
+            source_row += 1
+    quote_path = DATA_RAW_DIR / "exchange_quotes_primary.csv"
+    if quote_path.exists():
+        quote_data = pd.read_csv(quote_path)
+        for record in quote_data.to_dict("records"):
+            source_ws.cell(source_row, 1, f"NASDAQ {record['Ticker']}")
+            source_ws.cell(source_row, 2, "NASDAQ Consolidated Tape")
+            source_ws.cell(source_row, 3, "Consolidated quote")
+            source_ws.cell(source_row, 4, "https://api.nasdaq.com/api/quote")
+            source_ws.cell(source_row, 5, record.get("QuoteTimestamp", ""))
+            source_ws.cell(source_row, 7, str(record.get("Provenance", "NASDAQ Consolidated Tape")))
+            source_ws.cell(source_row, 8, "SEC_Primary_Financials_&_Peers")
+            source_row += 1
 
     for ws in wb.worksheets:
-        for col in range(1,ws.max_column+1):
-            ws.column_dimensions[get_column_letter(col)].width=max(12,min(32,ws.column_dimensions[get_column_letter(col)].width or 12))
-            ws.column_dimensions[get_column_letter(col)].auto_size=True
+        for column in range(1, ws.max_column + 1):
+            ws.column_dimensions[get_column_letter(column)].width = min(36, max(12, ws.column_dimensions[get_column_letter(column)].width or 12))
         for row in ws.iter_rows():
-            for c in row:
-                c.font=Font(name="Arial",size=10,color=c.font.color.rgb if c.font.color and c.font.color.type=="rgb" else "000000")
-                c.alignment=Alignment(vertical="center")
+            for cell in row:
+                color = cell.font.color.rgb if cell.font.color and cell.font.color.type == "rgb" else "000000"
+                if cell.row != 1 and cell.font.bold is False:
+                    cell.font = Font(name="Arial", size=10, color=color)
+                cell.alignment = Alignment(vertical="center")
 
-    path=REPORTS_DIR/"deals_valuation_fdd_dealbook.xlsx"
+    wb.calculation.fullCalcOnLoad = True
+    wb.calculation.forceFullCalc = True
+    wb.calculation.calcMode = "auto"
+    path = REPORTS_DIR / "deals_valuation_fdd_dealbook.xlsx"
     wb.save(path)
     return str(path)

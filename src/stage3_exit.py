@@ -22,13 +22,14 @@ def next_buyer_feasibility(year5_ebitda: float, entry_multiple: float = 5.0) -> 
             "ExitEquity":exit_equity,"GrossIRR":gross_irr,"Feasible":gross_irr>=0.18}
 
 
-def run_stage3(lbo: dict, strategic_premium: float = 0.01,
+def run_stage3(lbo: dict, strategic_premium: float = 1.0,
                ipo_discount: float = 0.10, carry: float = 0.20,
-               pref: float = 0.08, recap_enabled: bool = False) -> dict:
+               pref: float = 0.08, recap_enabled: bool = False,
+               ipo_spread: float = 0.06) -> dict:
     year5_ebitda=float(lbo["schedule"].loc[lbo["schedule"]["Year"]==5,"EBITDA"].iloc[0])
     year5_netdebt=float(lbo["schedule"].loc[lbo["schedule"]["Year"]==5,"NetDebt"].iloc[0])
-    base_multiple=6.5
-    trade_ev=year5_ebitda*(base_multiple+1.0)
+    base_multiple=float(lbo["exit_multiple"])
+    trade_ev=year5_ebitda*(base_multiple+strategic_premium)
     trade_net=trade_ev*0.985-year5_netdebt
     trade_irr=(trade_net/lbo["sponsor_entry"])**(1/5)-1
     trade_moic=trade_net/lbo["sponsor_entry"]
@@ -38,7 +39,7 @@ def run_stage3(lbo: dict, strategic_premium: float = 0.01,
     feasibility=next_buyer_feasibility(year5_ebitda)
 
     ipo_ev=year5_ebitda*(base_multiple*(1-ipo_discount))
-    ipo_gross=ipo_ev*0.94-lbo["schedule"]["NetDebt"].iloc[-1]
+    ipo_gross=ipo_ev*(1-ipo_spread)-year5_netdebt
     ipo_net=ipo_gross*0.97
     ipo_irr=(ipo_net/lbo["sponsor_entry"])**(1/5)-1
 
@@ -101,4 +102,5 @@ def run_stage3(lbo: dict, strategic_premium: float = 0.01,
             "Management_Rollover_and_MIP":management,"Total":lp+gp+management,"Difference":lp+gp+management-total_exit,
             "GrossLPIRR":gross_lp,"NetLPIRR":net_lp,"GrossLPMOIC":total_exit/lp_capital,
             "NetLPMOIC":total_exit/lp_capital*0.94,
-            "LP_Return_Capital":tier1,"LP_Preferred":tier2,"LP_Residual":residual*(1-carry)}}
+            "LP_Return_Capital":tier1,"LP_Preferred":tier2,"LP_Residual":residual*(1-carry),
+            "Total_Distributable_Exit_Equity":total_exit}}

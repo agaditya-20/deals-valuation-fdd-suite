@@ -63,31 +63,29 @@ def run_lbo(stage1: dict, valuation: dict, entry_multiple: float = 6.5,
     schedule = pd.DataFrame(schedule)
 
     sponsor_entry=max(enterprise_value-entry_net_debt-advisory_fee-financing_fee+nwc_true_up,1.0)
-    exit_ebitda = float(schedule["EBITDA"].iloc[-1])
+    year5 = schedule.loc[schedule["Year"] == 5].iloc[0]
+    exit_ebitda = float(year5["EBITDA"])
     gross_exit_ev=exit_ebitda*exit_multiple
-    exit_cash=float(schedule["Cash"].iloc[-1])
-    exit_total_debt=float(schedule[["RCF","TLA","TLB","Mezz"]].iloc[-1].sum())
+    exit_cash=float(year5["Cash"])
+    exit_total_debt=float(year5[["RCF","TLA","TLB","Mezz"]].sum())
     ending_net_debt=max(exit_total_debt-exit_cash,0.0)
     exit_equity=gross_exit_ev-ending_net_debt
-    cfs=[-sponsor_entry,0,0,0,0,0,exit_equity]
-    try:
-        import numpy_financial as npf
-        irr=float(npf.irr(cfs))
-    except Exception:
-        irr=(exit_equity/sponsor_entry)**(1/6)-1
+    irr=(exit_equity/sponsor_entry)**(1/5)-1
     moic=exit_equity/sponsor_entry
 
     ebitda_growth=(exit_ebitda-qoe)*entry_multiple
     multiplier=exit_ebitda*(exit_multiple-entry_multiple)
     actual_deleveraging=entry_net_debt-ending_net_debt
     total_change=exit_equity-sponsor_entry
-    fees=-advisory_fee-financing_fee
-    deleveraging=total_change-ebitda_growth-multiplier-fees
-    bridge_difference=(ebitda_growth+multiplier+deleveraging+fees)-(exit_equity-sponsor_entry)
+    fees=advisory_fee+financing_fee-nwc_true_up
+    deleveraging=actual_deleveraging
+    bridge_difference=(ebitda_growth+multiplier+deleveraging+fees)-total_change
     return {
         "enterprise_value":enterprise_value,"debt_initial":debt_initial,"sponsor_entry":sponsor_entry,
         "advisory_fee":advisory_fee,"financing_fee":financing_fee,"nwc_true_up":nwc_true_up,
+        "entry_multiple":entry_multiple,"leverage_turns":leverage_turns,"exit_multiple":exit_multiple,"sofr":sofr,
         "rcf_capacity":rcf_capacity,"schedule":schedule,"exit_ebitda":exit_ebitda,
+        "exit_enterprise_value":gross_exit_ev,"exit_net_debt":ending_net_debt,
         "exit_equity":exit_equity,"gross_irr":irr,"net_irr":irr*0.94,"gross_moic":moic,"net_moic":moic*0.94,
         "bridge":{"EBITDA Growth":ebitda_growth,"Multiple Expansion":multiplier,
                   "Deleveraging & Cash":deleveraging,"Transaction Fees":fees,"Exit Sponsor Equity":exit_equity,
