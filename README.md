@@ -14,15 +14,15 @@ An independent, reproducible buy-side FDD, intrinsic valuation and private-equit
 
 | KPI | Verified Output |
 |---|---:|
-| QoE-Adjusted EBITDA | $1,549.6M |
-| 8-Quarter LTM NWC Peg | $1,048.7M |
-| FDD Adjusted Net Debt | $3,477.2M |
-| DCF PGM Intrinsic Value | $189.17/share |
-| DCF Exit-Multiple Intrinsic Value | $167.21/share |
-| Monte Carlo Median | $160.59/share |
-| 7-Peer SEC EV/EBITDA Median | 10.28x |
-| Base LBO Gross IRR / Net IRR | 23.4% / 22.0% |
-| Base LBO Gross MOIC / Net MOIC | 2.87x / 2.69x |
+| FY2025 SEC Revenue | $23,259.1M |
+| QoE-Adjusted EBITDA | $1,393.4M |
+| 8-Quarter LTM NWC Peg | $1,113.3M |
+| FDD Adjusted Net Debt | $3,503.7M |
+| DCF PGM Intrinsic Value | $158.75/share |
+| DCF Exit-Multiple Intrinsic Value | $167.92/share |
+| Monte Carlo Median | $166.98/share |
+| 7-Peer SEC EV/EBITDA Median | 7.31x |
+| Base LBO Gross IRR / Gross MOIC | 15.2% / 2.33x |
 | Recommended Exit Path | Strategic Trade Sale |
 
 ## Figures

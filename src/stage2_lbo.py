@@ -12,7 +12,7 @@ def npv_irr(cashflows: list[float]) -> tuple[float,float]:
 
 
 def run_lbo(stage1: dict, valuation: dict, entry_multiple: float = 6.5,
-            leverage_turns: float = 4.75, exit_multiple: float = 9.0,
+            leverage_turns: float = 4.75, exit_multiple: float = 6.5,
             sofr: float = 0.0365) -> dict:
     qoe = stage1["qoe_ebitda"]
     enterprise_value = qoe*entry_multiple
@@ -69,12 +69,12 @@ def run_lbo(stage1: dict, valuation: dict, entry_multiple: float = 6.5,
     exit_total_debt=float(schedule[["RCF","TLA","TLB","Mezz"]].iloc[-1].sum())
     ending_net_debt=max(exit_total_debt-exit_cash,0.0)
     exit_equity=gross_exit_ev-ending_net_debt
-    cfs=[-sponsor_entry,0,0,0,0,exit_equity]
+    cfs=[-sponsor_entry,0,0,0,0,0,exit_equity]
     try:
         import numpy_financial as npf
         irr=float(npf.irr(cfs))
     except Exception:
-        irr=(exit_equity/sponsor_entry)**(1/5)-1
+        irr=(exit_equity/sponsor_entry)**(1/6)-1
     moic=exit_equity/sponsor_entry
 
     ebitda_growth=(exit_ebitda-qoe)*entry_multiple

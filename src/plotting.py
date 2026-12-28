@@ -50,6 +50,8 @@ def generate_charts(stage1: dict, valuation: dict, lbo: dict, stage3: dict) -> l
     axs[1].axhline(stage1["nwc_peg"],ls="--",lw=2,color=PALETTE["red"],label=f"NWC Peg: ${stage1['nwc_peg']:,.0f}M")
     axs[1].set_xticks(x,q["Quarter"],rotation=45)
     axs[1].set_ylabel("Operating NWC ($M)")
+    nwc_max=float(q["OperatingNWC"].max())
+    axs[1].set_ylim(top=max(nwc_max,stage1["nwc_peg"])*1.22)
     axs[1].set_title("SEC 8-Quarter Operating NWC")
     axs[1].legend(loc="upper left")
     paths.append(_save(fig,"stage1_qoe_bridge_and_nwc_peg.png"))
@@ -140,6 +142,7 @@ def generate_charts(stage1: dict, valuation: dict, lbo: dict, stage3: dict) -> l
     axs[0].bar(x-width/2,gross,width,label="Gross IRR",color=PALETTE["blue"])
     axs[0].bar(x+width/2,net,width,label="Net LP IRR",color=PALETTE["emerald"])
     axs[0].set_xticks(x,names,rotation=15); axs[0].yaxis.set_major_formatter(mtick.PercentFormatter(100))
+    axs[0].set_ylim(top=max(gross+net)*1.18)
     axs[0].set_ylabel("IRR (%)"); axs[0].set_title("3-Path Exit Comparison")
     for i,n in enumerate(names):
         moic=stage3["exits"][n]["MOIC"]
@@ -157,6 +160,7 @@ def generate_charts(stage1: dict, valuation: dict, lbo: dict, stage3: dict) -> l
     dist_vals=[max(v,0) for v in dist_vals]
     axs[2].barh(dist_names,dist_vals,color=[PALETTE["navy"],PALETTE["blue"],PALETTE["sky"],PALETTE["purple"],PALETTE["amber"]])
     for i,v in enumerate(dist_vals): axs[2].text(v,i,f"${v:,.0f}",ha="left",va="center",fontweight="bold")
+    axs[2].set_xlim(right=max(dist_vals)*1.22)
     axs[2].set_xlabel("Proceeds ($M)")
     axs[2].set_title("Distribution Waterfall")
     paths.append(_save(fig,"stage3_exit_comparison_and_waterfall.png"))

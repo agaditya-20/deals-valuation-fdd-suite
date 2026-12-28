@@ -6,7 +6,7 @@ import pandas as pd
 
 def _forecast_case(base_revenue: float, ebitda_margin: float, dso: float, dio: float,
                    dpo: float, growth: float, tax_rate: float, capex_pct: float) -> pd.DataFrame:
-    years = np.arange(1, 6)
+    years = np.arange(1, 7)
     revenue = base_revenue * (1 + growth) ** years
     ebitda = revenue * ebitda_margin
     da = revenue * 0.030
@@ -17,7 +17,7 @@ def _forecast_case(base_revenue: float, ebitda_margin: float, dso: float, dio: f
     nwc = revenue * (dso + dio - dpo) / 365
     prev_nwc = np.r_[base_revenue * (dso+dio-dpo)/365, nwc[:-1]]
     fcf = nopat + da - capex - (nwc-prev_nwc)
-    debt = np.maximum(1800 - np.minimum(np.arange(1,6)*250, 1250), 550)
+    debt = np.maximum(1800 - np.minimum(np.arange(1,7)*250, 1250), 550)
     cash = np.maximum(fcf.cumsum(), 0)
     assets = cash + nwc + revenue*0.30
     liabilities = debt + revenue*0.14

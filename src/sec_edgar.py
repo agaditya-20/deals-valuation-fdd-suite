@@ -22,7 +22,7 @@ TAG_PRIORITY = {
     "LongTermDebt": ["LongTermDebtNoncurrent", "LongTermDebtAndCapitalLeaseObligations"],
     "ShortTermDebt": ["ShortTermBorrowings", "DebtCurrent"],
     "DilutedShares": ["WeightedAverageNumberOfDilutedSharesOutstanding"],
-    "Cash": ["CashAndCashEquivalentsAtCarryingValue"],
+    "Cash": ["CashAndCashEquivalentsAtCarryingValue", "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents"],
     "AR": ["AccountsReceivableNetCurrent", "AccountsReceivableNet"],
     "Inventory": ["InventoryNet"],
     "Prepaids": ["PrepaidExpenseAndOtherAssetsCurrent", "PrepaidExpenseCurrent", "OtherAssetsCurrent"],
@@ -107,20 +107,33 @@ def _first_tag_value(units: dict, tags: list[str], end: str | None = None, fy: i
 def _annual_frame(facts: dict, years: int = 6) -> pd.DataFrame:
     units = facts.get("facts", {}).get("us-gaap", {})
     revenue_rows = []
+    from datetime import date
     for tag in TAG_PRIORITY["Revenue"]:
         fact = units.get(tag)
         if not fact:
             continue
         for entries in fact.get("units", {}).values():
             for row in entries:
-                if row.get("form") == "10-K" and row.get("fy") and "val" in row:
-                    revenue_rows.append((int(row["fy"]), row["val"], row.get("filed", "")))
-    unique_years = sorted(set(y for y, _, _ in revenue_rows), reverse=True)[:years]
+                if row.get("form") == "10-K" and row.get("start") and row.get("end") and "val" in row:
+                    start = date.fromisoformat(row["start"])
+                    end = date.fromisoformat(row["end"])
+                    duration = (end-start).days
+                    if 350 <= duration <= 370:
+                        revenue_rows.append((int(end.year), float(row["val"]), row.get("filed", ""), row["end"]))
+    unique_rows = {}
+    for fiscal_year, value, filed, end in revenue_rows:
+        key = fiscal_year
+        if key not in unique_rows or filed > unique_rows[key][1]:
+            unique_rows[key] = (value, filed, end)
+    unique_years = sorted(unique_rows, reverse=True)[:years]
     rows = []
     for year in sorted(unique_years):
-        row = {"Fiscal_Year": year}
+        end = unique_rows[year][2]
+        row = {"Fiscal_Year": year, "Fiscal_Period_End": end}
         for name, tags in TAG_PRIORITY.items():
-            row[name] = _first_tag_value(units, tags, fy=year)
+            row[name] = _first_tag_value(units, tags, end=end, forms=("10-K",))
+            if row[name] is None:
+                row[name] = _first_tag_value(units, tags, fy=year, forms=("10-K",))
         if row.get("TotalLiabilities") is None and row.get("TotalAssets") is not None and row.get("Equity") is not None:
             row["TotalLiabilities"] = row["TotalAssets"] - row["Equity"]
         revenue = row["Revenue"]
@@ -128,7 +141,7 @@ def _annual_frame(facts: dict, years: int = 6) -> pd.DataFrame:
         row["ReportedEBITDA"] = ebitda
         rows.append(row)
     frame = pd.DataFrame(rows)
-    required = ["Fiscal_Year", "Revenue", "EBIT", "DA", "NetIncome", "CFO", "TotalAssets", "TotalLiabilities", "Equity", "DilutedShares"]
+    required = ["Fiscal_Year", "Revenue", "EBIT", "DA", "NetIncome", "TotalAssets", "TotalLiabilities", "Equity", "DilutedShares"]
     missing = [c for c in required if c not in frame or frame[c].isna().all()]
     if missing:
         raise RuntimeError(f"SEC annual extraction missing required fields: {missing}")
@@ -137,17 +150,43 @@ def _annual_frame(facts: dict, years: int = 6) -> pd.DataFrame:
 
 def _quarterly_frame(facts: dict, quarters: int = 8) -> pd.DataFrame:
     units = facts.get("facts", {}).get("us-gaap", {})
-    dates = set()
-    for tag in ["AccountsReceivableNetCurrent", "AccountsReceivableNet"]:
+    from datetime import date
+    standalone = []
+    for tag in TAG_PRIORITY["Revenue"]:
         fact = units.get(tag)
         if fact:
             for entries in fact.get("units", {}).values():
                 for row in entries:
-                    if row.get("form") in ("10-Q", "10-K") and row.get("end"):
-                        dates.add(row["end"])
+                    if row.get("form") == "10-Q" and row.get("start") and row.get("end") and "val" in row:
+                        duration = (date.fromisoformat(row["end"]) - date.fromisoformat(row["start"])).days
+                        if 75 <= duration <= 105:
+                            standalone.append((row["end"], float(row["val"]), row.get("filed","")))
+    latest = {}
+    for end, value, filed in standalone:
+        if end not in latest or filed > latest[end][1]:
+            latest[end] = (value, filed)
+    # Derive Q4 for each 10-K fiscal year as FY revenue minus 9M YTD revenue.
+    for year in (2024, 2025):
+        ytd_ends = [e for e in latest if e.startswith(str(year)) and e.endswith(("09-27","09-28","09-29","09-30"))]
+        if not ytd_ends:
+            continue
+        ytd_end = sorted(ytd_ends)[-1]
+        ytd_candidates = []
+        for tag in TAG_PRIORITY["Revenue"]:
+            fact = units.get(tag)
+            if fact:
+                for entries in fact.get("units", {}).values():
+                    for row in entries:
+                        if row.get("form") == "10-Q" and row.get("end") == ytd_end and row.get("start","").startswith(str(year)) and "val" in row:
+                            ytd_candidates.append(float(row["val"]))
+        if ytd_candidates:
+            annual = _first_tag_value(units, TAG_PRIORITY["Revenue"], fy=year, forms=("10-K",))
+            if annual:
+                latest[f"{year}-12-31"] = (annual-max(ytd_candidates), "",)
+    ends = [end for end in sorted(latest) if end <= "2025-12-31"][-quarters:]
     rows = []
-    for end in sorted(dates)[-quarters:]:
-        row = {"Quarter": end}
+    for end in ends:
+        row = {"Quarter": end, "Revenue": latest[end][0]}
         for name, tags in TAG_PRIORITY.items():
             row[name] = _first_tag_value(units, tags, end=end, forms=("10-Q", "10-K"))
         ar = row.get("AR") or 0
@@ -177,43 +216,36 @@ def build_primary_extracts(refresh: bool = False) -> dict[str, pd.DataFrame]:
         if ticker == "LEA":
             annual_lea = _annual_frame(facts, 6)
             quarterly_lea = _quarterly_frame(facts, 8)
-
-        units = facts.get("facts", {}).get("us-gaap", {})
-        latest_end = submissions.get("filings", {}).get("recent", {}).get("reportDate", [None])[0]
-        revenue = _first_tag_value(units, TAG_PRIORITY["Revenue"], forms=("10-K", "10-Q"))
-        ebit = _first_tag_value(units, TAG_PRIORITY["EBIT"], forms=("10-K", "10-Q"))
-        da = _first_tag_value(units, TAG_PRIORITY["DA"], forms=("10-K", "10-Q"))
-        ni = _first_tag_value(units, TAG_PRIORITY["NetIncome"], forms=("10-K", "10-Q"))
-        cash = _first_tag_value(units, TAG_PRIORITY["Cash"], forms=("10-K", "10-Q"))
-        short_debt = _first_tag_value(units, TAG_PRIORITY["ShortTermDebt"], forms=("10-K", "10-Q")) or 0
-        long_debt = _first_tag_value(units, TAG_PRIORITY["LongTermDebt"], forms=("10-K", "10-Q")) or 0
-        lease = _first_tag_value(units, TAG_PRIORITY["LeaseLiability"], forms=("10-K", "10-Q")) or 0
-        shares = _first_tag_value(units, TAG_PRIORITY["DilutedShares"], forms=("10-K", "10-Q"))
-        peers.append({"Ticker": ticker, "Revenue": revenue, "EBITDA": (ebit or 0)+(da or 0),
-                      "EBIT": ebit, "NetIncome": ni, "Cash": cash or 0,
-                      "TotalDebt": short_debt+long_debt+lease, "LeaseLiabilities": lease,
-                      "DilutedShares": shares})
+        annual_peer = _annual_frame(facts, 1)
+        latest = annual_peer.iloc[-1]
+        peers.append({"Ticker": ticker, "Revenue": latest["Revenue"], "EBITDA": latest["ReportedEBITDA"],
+                      "EBIT": latest["EBIT"], "NetIncome": latest["NetIncome"], "Cash": latest["Cash"],
+                      "TotalDebt": ((latest.get("ShortTermDebt") or 0)+(latest.get("LongTermDebt") or 0)+(latest.get("LeaseLiability") or 0)),
+                      "LeaseLiabilities": latest.get("LeaseLiability") or 0,
+                      "DilutedShares": latest["DilutedShares"], "Fiscal_Year": latest["Fiscal_Year"],
+                      "Fiscal_Period_End": latest["Fiscal_Period_End"]})
 
         recent = submissions.get("filings", {}).get("recent", {})
         for form, accession, filed, period in zip(recent.get("form", []), recent.get("accessionNumber", []),
                                                    recent.get("filingDate", []), recent.get("reportDate", [])):
-            if form in ("10-K", "10-Q"):
+            if form == "10-K":
                 manifest.append({"Ticker": ticker, "Company_Name": facts.get("entityName", ticker),
                                  "CIK": cik_map[ticker], "Form_Type": form, "Accession_Number": accession,
                                  "Filing_Date": filed, "Fiscal_Period_End": period,
                                  "Key_XBRL_Tags": "|".join(sum(TAG_PRIORITY.values(), []))})
+                break
 
     if annual_lea is None or quarterly_lea is None:
         raise RuntimeError("LEA SEC companyfacts extraction failed")
     for frame in (annual_lea, quarterly_lea):
         for col in frame.columns:
-            if col not in ("Fiscal_Year", "Quarter", "DilutedShares"):
+            if col not in ("Fiscal_Year", "Fiscal_Period_End", "Quarter", "DilutedShares"):
                 frame[col] = pd.to_numeric(frame[col], errors="coerce") / 1_000_000.0
         if "DilutedShares" in frame:
             frame["DilutedShares"] = pd.to_numeric(frame["DilutedShares"], errors="coerce") / 1_000_000.0
     peer_frame = pd.DataFrame(peers)
     for col in peer_frame.columns:
-        if col not in ("Ticker", "DilutedShares"):
+        if col not in ("Ticker", "Fiscal_Year", "Fiscal_Period_End", "DilutedShares"):
             peer_frame[col] = pd.to_numeric(peer_frame[col], errors="coerce") / 1_000_000.0
     if "DilutedShares" in peer_frame:
         peer_frame["DilutedShares"] = pd.to_numeric(peer_frame["DilutedShares"], errors="coerce") / 1_000_000.0

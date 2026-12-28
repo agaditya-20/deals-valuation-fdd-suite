@@ -6,8 +6,9 @@ from reportlab.lib.pagesizes import letter
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib.units import inch
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, PageBreak, Image
+import pandas as pd
 
-from config import REPORTS_DIR, PALETTE
+from config import REPORTS_DIR, PALETTE, DATA_RAW_DIR
 
 
 def _table(data, widths=None):
@@ -47,12 +48,14 @@ def build_pdf(stage1: dict, valuation: dict, lbo: dict, stage3: dict, figures: l
     story.append(PageBreak())
 
     header("Section 1 — Buy-Side FDD")
-    qoe=[["Item","Amount ($M)"]]+[[k,f"${v:,.1f}"] for k,v in stage1["qoe_adjustments"].items()]
+    def money(value):
+        return f"-${abs(value):,.1f}M" if value < 0 else f"${value:,.1f}M"
+    qoe=[["Item","Amount ($M)"]]+[[k,money(v)] for k,v in stage1["qoe_adjustments"].items()]
     qoe.append(["QoE-Adjusted EBITDA",f"${stage1['qoe_ebitda']:,.1f}"])
     story.append(_table(qoe,[4.8*inch,1.4*inch]))
     story.append(Spacer(1,10))
     nwc=[["NWC Peg","Purchase True-Up","FDD Adjusted Net Debt"],[
-        f"${stage1['nwc_peg']:,.1f}M",f"${stage1['purchase_true_up']:,.1f}M",f"${stage1['fdd_net_debt']:,.1f}M"]]
+        money(stage1["nwc_peg"]),money(stage1["purchase_true_up"]),money(stage1["fdd_net_debt"])]]
     story.append(_table(nwc))
     story.append(Image(figures[0],width=7.2*inch,height=3.05*inch))
     story.append(PageBreak())
@@ -99,15 +102,11 @@ def build_pdf(stage1: dict, valuation: dict, lbo: dict, stage3: dict, figures: l
     story.append(PageBreak())
 
     header("Section 5 — Primary Data Provenance Appendix")
-    manifest=[["Ticker","CIK","Form","Accession","Filing Date","Primary Tags"],
-              ["LEA","0000842162","10-K","SEC submissions API","Latest available","Revenue / EBIT / D&A / debt / XBRL"],
-              ["ADNT","0001725057","10-K","SEC submissions API","Latest available","US-GAAP peer set"],
-              ["APTV","0001521332","10-K","SEC submissions API","Latest available","US-GAAP peer set"],
-              ["ALV","0001034670","10-K","SEC submissions API","Latest available","US-GAAP peer set"],
-              ["BWA","0000908255","10-K","SEC submissions API","Latest available","US-GAAP peer set"],
-              ["DAN","0000026984","10-K","SEC submissions API","Latest available","US-GAAP peer set"],
-              ["VC","0001111928","10-K","SEC submissions API","Latest available","US-GAAP peer set"],
-              ["GNTX","0000579150","10-K","SEC submissions API","Latest available","US-GAAP peer set"]]
+    manifest_frame=pd.read_csv(DATA_RAW_DIR/"sec_filing_manifest.csv")
+    manifest=[["Ticker","CIK","Form","Accession","Filing Date","Fiscal Period End"]]
+    for r in manifest_frame.to_dict("records"):
+        manifest.append([str(r["Ticker"]),str(r["CIK"]),str(r["Form_Type"]),
+                         str(r["Accession_Number"]),str(r["Filing_Date"]),str(r["Fiscal_Period_End"])])
     story.append(_table(manifest))
     story.append(Spacer(1,12))
     story.append(Paragraph("Market Data: FRED DGS10/SOFR via fredgraph CSV; NASDAQ quote endpoints for LEA and peers, with SEC cover-page/cached fallback provenance.",styles["BodyText"]))
