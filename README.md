@@ -8,29 +8,33 @@
 
 ## Executive Summary
 
-An independent, reproducible buy-side FDD, intrinsic valuation and private-equity exit suite for Lear Corporation (NYSE: LEA). The system links SEC-reported financials to QoE adjustments, 8-quarter operating NWC, a 5-year 3-statement forecast, dual-method DCF, Monte Carlo analysis, 7-peer US GAAP comps, a 4-tranche LBO, 3 exit paths and a European-style distribution waterfall.
+An independent, reproducible buy-side FDD, intrinsic valuation and private-equity exit suite for Lear Corporation (NYSE: LEA). Version 2.0 links SEC-reported financials to editable QoE and NWC assumptions, accounting forensics, a live six-year 3-statement forecast and WACC build, dual-method DCF, Monte Carlo and sensitivity analysis, seven US GAAP peers, a CFADS-based four-tranche LBO, three exit paths, dividend recap/SBO feasibility and a true European LP/GP/management waterfall.
 
 ## Deal Headline
 
 | KPI | Verified Output |
 |---|---:|
 | FY2025 SEC Revenue | $23,259.1M |
-| QoE-Adjusted EBITDA | $1,393.4M |
+| QoE-Adjusted EBITDA | $1,567.0M |
 | 8-Quarter LTM NWC Peg | $1,113.3M |
 | FDD Adjusted Net Debt | $3,614.8M |
-| DCF PGM Intrinsic Value | $136.59/share |
-| DCF Exit-Multiple Intrinsic Value | $138.33/share |
-| 7-Peer SEC EV/EBITDA Median | 7.31x |
-| EV/EBITDA Comps Implied Share Price | $78.88–$158.90/share (median $122.62) |
-| LBO Ability-to-Pay at 20% Gross IRR | $101.70/share (6.51x entry) |
-| Year-5 Base LBO Gross IRR / Gross MOIC | 20.1% / 2.50x |
+| DCF PGM Intrinsic Value | $145.51/share |
+| DCF Exit-Multiple Intrinsic Value | $134.87/share |
+| 7-Peer SEC EV/EBITDA Median | 7.28x |
+| FDD-Net-Debt EV/EBITDA Comps | $96.43–$186.32/share (median $145.27) |
+| Standard-Net-Debt EV/EBITDA Comps | $117.78–$207.66/share (median $166.62) |
+| LBO Ability-to-Pay at 20% Gross IRR | $121.87/share (6.48x entry) |
+| Dynamic WACC | 8.38% (5.02% Rf; 1.12x levered beta; 10.62% Ke; 6.27% Kd) |
+| Year-5 Base LBO Gross IRR / Gross MOIC | 19.7% / 2.45x |
 | Recommended Exit Path | Strategic Trade Sale |
 
-The FDD net-debt bridge uses the FY2025 SEC XBRL accumulated benefit obligation of $678.9M as the pension input. This yields $3,614.8M from the stated debt, lease, pension, trapped-cash and cash components.
+The FDD net-debt bridge uses the SEC XBRL accumulated benefit obligation as the pension input. This yields $3,614.8M from the stated debt, lease, pension, trapped-cash and cash components.
 
-Cash-free/debt-free entry uses are $9,239.6M, including the negative $118.8M NWC true-up and $301.3M of fees; initial debt is $6,618.7M and sponsor equity is $2,621.0M. The exact Year-5 equity bridge is EBITDA Growth +$3,512.1M, Multiple Expansion $0.0M, Deleveraging & Cash +$591.4M, NWC True-Up Credit +$118.8M, and Transaction Fees -$301.3M.
+Cash-free/debt-free entry uses include the negative NWC true-up and advisory/financing fees; initial debt is $7,443.0M and sponsor equity is $2,962.2M. The exact Year-5 equity bridge is EBITDA Growth +$3,707.2M, Multiple Expansion $0.0M, Deleveraging & Cash +$822.8M, NWC True-Up Credit +$118.8M, and Transaction Fees -$338.9M.
 
-The European waterfall allocates $1,037.2M of GP carry from $5,186.1M of LP/GP profit, exactly 20.0%. The regenerated workbook contains 309 live Excel formulas: Executive Summary 6, SEC Financials & Peers 72, Stage 1 9, Stage 2 DCF 33, Stage 2 LBO 136, Stage 3 Exit & Waterfall 53, and Source Directory 0.
+The European waterfall allocates capital, preferred return, GP catch-up, residual carry, management rollover and MIP from actual exit proceeds; the model checks full conservation. LP net IRR is calculated from those distributions and IPO lockup cash-flow dates, not a blanket haircut. The regenerated seven-tab workbook contains 710 formulas: Executive Summary 6, SEC Financials & Peers 72, Stage 1 15, Stage 2 DCF 202, Stage 2 LBO 207, Stage 3 Exit & Waterfall 208, and Source Directory 0.
+
+The Streamlit deal room has a persistent four-expander sidebar control hub with a reset action. QoE, NWC method/collar, WACC, terminal assumptions, financing, exit, recap and waterfall assumptions update the live views. The football field marks LBO ability-to-pay with a diamond; the static deliverables add LBO sensitivity, NWC and forensics charts, with exit-date/recap context on the waterfall.
 
 ## Figures
 
@@ -60,15 +64,17 @@ The SEC loader resolves Lear CIK `0000842162` and uses the submissions, companyf
 | Ticker | CIK | Primary Filing Source |
 |---|---|---|
 | LEA | 0000842162 | SEC EDGAR companyfacts / submissions |
-| ADNT | 0001725057 | SEC EDGAR companyfacts / submissions |
+| ADNT | 0001670541 | SEC EDGAR companyfacts / submissions |
 | APTV | 0001521332 | SEC EDGAR companyfacts / submissions |
 | ALV | 0001034670 | SEC EDGAR companyfacts / submissions |
 | BWA | 0000908255 | SEC EDGAR companyfacts / submissions |
-| DAN | 0000026984 | SEC EDGAR companyfacts / submissions |
-| VC | 0001111928 | SEC EDGAR companyfacts / submissions |
-| GNTX | 0000579150 | SEC EDGAR companyfacts / submissions |
+| DAN | 0000026780 | SEC EDGAR companyfacts / submissions |
+| VC | 0001111335 | SEC EDGAR companyfacts / submissions |
+| GNTX | 0000355811 | SEC EDGAR companyfacts / submissions |
+| SPY | 0000884394 | Benchmark ETF daily close history (not an SEC peer) |
 
 The data loader also uses the SEC filing manifest exported at [data/raw/sec_filing_manifest.csv](data/raw/sec_filing_manifest.csv).
+The SPY benchmark history is stored at [data/raw/spy_historical_closes_2y.csv](data/raw/spy_historical_closes_2y.csv) and is used only for market-beta benchmarking.
 
 ## Reproducibility
 

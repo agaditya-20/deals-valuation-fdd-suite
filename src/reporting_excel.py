@@ -1,6 +1,8 @@
 """Institutional formula-driven 7-tab Excel Deal Book."""
 from __future__ import annotations
 
+from datetime import date
+
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.comments import Comment
@@ -69,7 +71,7 @@ def _formula(cell, formula: str, number_format: str | None = None) -> None:
         cell.number_format = number_format
 
 
-def build_excel(stage1, valuation, lbo, _stage3, annual, quarterly, peers) -> str:
+def build_excel(stage1, valuation, lbo, stage3, annual, quarterly, peers) -> str:
     wb = Workbook()
     wb.remove(wb.active)
     names = [
@@ -97,6 +99,32 @@ def build_excel(stage1, valuation, lbo, _stage3, annual, quarterly, peers) -> st
         ("Carry", 0.20, "0.0%"),
         ("Preferred Return", 0.08, "0.0%"),
         ("IPO Spread", 0.06, "0.0%"),
+        ("Restructuring Credit", stage1["restructuring_credit"], "0.0%"),
+        ("Include Impairments", int(stage1["qoe_adjustments"]["Asset / Goodwill Impairments"] > 0), "0"),
+        ("Include SBC", int(stage1["sbc_addback_enabled"]), "0"),
+        ("Standalone Addback ($M)", stage1["qoe_adjustments"]["Run-Rate Standalone"], "$#,##0.0"),
+        ("NWC Peg Method", stage1["nwc_peg_method"], "@"),
+        ("NWC Collar Enabled", int(stage1["nwc_collar"] is not None), "0"),
+        ("NWC Collar ($M)", stage1["nwc_collar"] or 0.0, "$#,##0.0"),
+        ("Forecast Revenue Growth", 0.035, "0.0%"),
+        ("Forecast EBITDA Margin", valuation["cases"]["Base"]["EBITDA"].iloc[0]
+         / valuation["cases"]["Base"]["Revenue"].iloc[0], "0.0%"),
+        ("Tax Rate", 0.24, "0.0%"),
+        ("Capex / Revenue", 0.032, "0.0%"),
+        ("DSO (days)", stage1["dso"], "0.0"),
+        ("DIO (days)", stage1["dio"], "0.0"),
+        ("DPO (days)", stage1["dpo"], "0.0"),
+        ("D&A / Revenue", 0.030, "0.0%"),
+        ("Opening Debt ($M)", float(peers.loc[peers["Ticker"] == "LEA", "TotalDebt"].iloc[0]),
+         "$#,##0.0"),
+        ("Dividend Recap Enabled", int(stage3["recap"]["Enabled"]), "0"),
+        ("Management MIP", 0.08, "0.0%"),
+        ("Management Rollover", 0.05, "0.0%"),
+        ("Risk-free Rate", valuation["rf"], "0.00%"),
+        ("Unlevered Beta", valuation["unlevered_beta"], "0.00x"),
+        ("Equity Risk Premium", valuation["equity_risk_premium"], "0.00%"),
+        ("Target Market Cap ($M)", float(peers.loc[peers["Ticker"] == "LEA", "MarketCap"].iloc[0]),
+         "$#,##0.0"),
     ]
     for row_number, (label, value, number_format) in enumerate(assumptions, 4):
         control.cell(row_number, 1, label)
@@ -104,7 +132,7 @@ def build_excel(stage1, valuation, lbo, _stage3, annual, quarterly, peers) -> st
         input_cell.font = Font(name="Arial", color=BLUE)
         input_cell.number_format = number_format
         input_cell.comment = Comment(f"Editable {label} control input.", "agaditya-20")
-    _section(control, "A16", "3-Stage Executive Summary")
+    _section(control, "A40", "3-Stage Executive Summary")
     executive_summary = [
         ("QoE-Adjusted EBITDA ($M)", "='Stage1_QoE_NWC_&_Forensics'!C16", "$#,##0.0"),
         ("DCF PGM Implied Share Price", "='Stage2_3Statement_&_DCF'!C53", "$0.00"),
@@ -113,7 +141,7 @@ def build_excel(stage1, valuation, lbo, _stage3, annual, quarterly, peers) -> st
         ("Year-5 Base LBO Gross MOIC", "='Stage2_Comps_&_PE_LBO'!C36", "0.00x"),
         ("Recommended Exit", "='Stage3_Exit_Recap_&_Waterfall'!A6", "@"),
     ]
-    for row_number, (label, formula, number_format) in enumerate(executive_summary, 17):
+    for row_number, (label, formula, number_format) in enumerate(executive_summary, 41):
         control.cell(row_number, 1, label)
         _formula(control.cell(row_number, 3), formula, number_format)
 
@@ -211,20 +239,67 @@ def build_excel(stage1, valuation, lbo, _stage3, annual, quarterly, peers) -> st
     stage1_ws = wb[names[2]]
     _section(stage1_ws, "A4", "Reported to QoE-Adjusted EBITDA ($M)")
     stage1_ws.append(["Item", "Adjustment ($M)", "Live Value / Running Subtotal"])
+    column_by_name = {
+        heading: get_column_letter(column) for column, heading in enumerate(annual.columns, 1)
+    }
     _formula(stage1_ws["C6"],
              "='SEC_Primary_Financials_&_Peers'!D11+'SEC_Primary_Financials_&_Peers'!E11",
              "$#,##0.0")
     stage1_ws["A6"] = "Reported EBITDA"
     for row_number, (label, value) in enumerate(stage1["qoe_adjustments"].items(), 7):
         stage1_ws.cell(row_number, 1, label)
-        stage1_ws.cell(row_number, 2, value)
+        if label == "Restructuring Credit":
+            adjustment_formula = (
+                f"=MAX('SEC_Primary_Financials_&_Peers'!{column_by_name['Restructuring']}11,0)"
+                " *'Deal_Control_&_Exec_Summary'!$B$15"
+            )
+        elif label == "Asset / Goodwill Impairments":
+            impairment_columns = [
+                column_by_name[name] for name in
+                ("ImpairmentHeldForUse", "ImpairmentDisposed", "OtherAssetImpairment")
+                if name in column_by_name
+            ]
+            impairment_refs = "+".join(
+                f"MAX('SEC_Primary_Financials_&_Peers'!{column}11,0)"
+                for column in impairment_columns
+            ) or f"MAX('SEC_Primary_Financials_&_Peers'!{column_by_name.get('Impairment', 'A')}11,0)"
+            adjustment_formula = f"={impairment_refs}*'Deal_Control_&_Exec_Summary'!$B$16"
+        elif label == "Share-Based Compensation" and "SBC" in column_by_name:
+            adjustment_formula = (
+                f"=MAX('SEC_Primary_Financials_&_Peers'!{column_by_name['SBC']}11,0)"
+                " *'Deal_Control_&_Exec_Summary'!$B$17"
+            )
+        elif label == "Run-Rate Standalone":
+            adjustment_formula = "='Deal_Control_&_Exec_Summary'!$B$18"
+        else:
+            adjustment_formula = "=0"
+        _formula(stage1_ws.cell(row_number, 2), adjustment_formula, "$#,##0.0")
         _formula(stage1_ws.cell(row_number, 3), f"=C{row_number-1}+B{row_number}", "$#,##0.0")
     stage1_ws["A13"] = "LTM Operating NWC Peg"
-    _formula(stage1_ws["C13"], "=AVERAGE('SEC_Primary_Financials_&_Peers'!H20:H23)", "$#,##0.0")
+    _formula(
+        stage1_ws["C13"],
+        '=IF(\'Deal_Control_&_Exec_Summary\'!$B$19="mean",'
+        "AVERAGE('SEC_Primary_Financials_&_Peers'!H20:H23),"
+        'IF(\'Deal_Control_&_Exec_Summary\'!$B$19="median",'
+        "MEDIAN('SEC_Primary_Financials_&_Peers'!H20:H23),"
+        'IF(\'Deal_Control_&_Exec_Summary\'!$B$19="latest",'
+        "'SEC_Primary_Financials_&_Peers'!H23,"
+        'AVERAGEIF(\'SEC_Primary_Financials_&_Peers\'!A16:A23,'
+        '"*"&RIGHT(\'SEC_Primary_Financials_&_Peers\'!A23,1),'
+        '\'SEC_Primary_Financials_&_Peers\'!H16:H23))))',
+        "$#,##0.0",
+    )
     stage1_ws["A14"] = "Purchase Price True-Up"
-    _formula(stage1_ws["C14"], "='SEC_Primary_Financials_&_Peers'!H23-C13", "$#,##0.0;-$#,##0.0")
+    _formula(
+        stage1_ws["C14"],
+        '=IF(\'Deal_Control_&_Exec_Summary\'!$B$20=1,'
+        'MAX(-\'Deal_Control_&_Exec_Summary\'!$B$21,'
+        'MIN(\'Deal_Control_&_Exec_Summary\'!$B$21,'
+        '\'SEC_Primary_Financials_&_Peers\'!H23-C13)),'
+        '\'SEC_Primary_Financials_&_Peers\'!H23-C13)',
+        "$#,##0.0;-$#,##0.0",
+    )
     stage1_ws["A15"] = "FDD Adjusted Net Debt"
-    column_by_name = {heading: get_column_letter(column) for column, heading in enumerate(annual.columns, 1)}
     debt_refs = [
         f"'SEC_Primary_Financials_&_Peers'!{column_by_name['LongTermDebt']}11",
         f"'SEC_Primary_Financials_&_Peers'!{column_by_name['ShortTermDebt']}11",
@@ -237,20 +312,125 @@ def build_excel(stage1, valuation, lbo, _stage3, annual, quarterly, peers) -> st
     stage1_ws["A16"] = "QoE-Adjusted EBITDA"
     _formula(stage1_ws["C16"], f"=C{6+len(stage1['qoe_adjustments'])}", "$#,##0.0")
 
+    _section(stage1_ws, "A19", "Accounting Forensics — SEC-Derived Trend")
+    forensic_headers = ["Fiscal Year", "Altman Z", "Beneish M", "Piotroski F"]
+    for column, heading in enumerate(forensic_headers, 1):
+        stage1_ws.cell(20, column, heading)
+    for row_number, year in enumerate(stage1["altman_z"].index, 21):
+        stage1_ws.cell(row_number, 1, int(year))
+        stage1_ws.cell(row_number, 2, float(stage1["altman_z"].loc[year]))
+        stage1_ws.cell(row_number, 3, (
+            float(stage1["beneish_m"].loc[year])
+            if year in stage1["beneish_m"].index else None
+        ))
+        stage1_ws.cell(row_number, 4, (
+            int(stage1["piotroski_f"].loc[year])
+            if year in stage1["piotroski_f"].index else None
+        ))
+    stage1_ws["A28"] = "Latest Sloan Accrual Ratio"
+    stage1_ws["B28"] = float(stage1["sloan_accrual"])
+    stage1_ws["B28"].number_format = "0.0%"
+
     dcf_ws = wb[names[3]]
     _section(dcf_ws, "A4", "Base 3-Statement Forecast and DCF ($M, except per share)")
-    forecast_headers = ["Year", "Revenue", "EBITDA", "NOPAT", "Capex", "FCF",
-                        "Assets", "Liabilities", "Equity", "BS_Check", "PV of UFCF"]
+    forecast_headers = [
+        "Year", "Revenue", "EBITDA", "NOPAT", "Capex", "UFCF", "Assets", "Liabilities",
+        "Equity", "BS_Check", "PV of UFCF", "DA", "EBIT", "Interest", "CashTaxes",
+        "NetIncome", "AR", "Inventory", "AP", "OtherOperatingLiabilities", "NWC",
+        "DeltaNWC", "CFO", "CFI", "CFF", "DebtRepayment", "Cash", "Debt", "PP&E",
+    ]
     for column, heading in enumerate(forecast_headers, 1):
         dcf_ws.cell(5, column, heading)
-    forecast = valuation["cases"]["Base"]
-    for row_number, record in enumerate(forecast.to_dict("records"), 6):
-        for column, heading in enumerate(forecast_headers[:10], 1):
-            value = record.get(heading, 0)
-            dcf_ws.cell(row_number, column, value)
-        _formula(dcf_ws.cell(row_number, 10), f"=G{row_number}-(H{row_number}+I{row_number})", "$#,##0.00")
-        if row_number <= 10:
-            _formula(dcf_ws.cell(row_number, 11), f"=F{row_number}*C{row_number+35}", "$#,##0.0")
+    revenue_column = column_by_name["Revenue"]
+    base_revenue_ref = f"'SEC_Primary_Financials_&_Peers'!{revenue_column}11"
+    opening_equity = (
+        f"({base_revenue_ref}*'Deal_Control_&_Exec_Summary'!$B$26/365"
+        f"+{base_revenue_ref}*'Deal_Control_&_Exec_Summary'!$B$27/365"
+        f"+{base_revenue_ref}*30%-'Deal_Control_&_Exec_Summary'!$B$30"
+        f"-{base_revenue_ref}*'Deal_Control_&_Exec_Summary'!$B$28/365"
+        f"-MAX({base_revenue_ref}*14%-{base_revenue_ref}*"
+        "'Deal_Control_&_Exec_Summary'!$B$28/365,0))"
+    )
+    for row_number in range(6, 12):
+        year = row_number - 5
+        previous_row = row_number - 1
+        dcf_ws.cell(row_number, 1, year)
+        _formula(dcf_ws.cell(row_number, 2),
+                 f"={base_revenue_ref}*(1+'Deal_Control_&_Exec_Summary'!$B$22)^A{row_number}",
+                 "$#,##0.0")
+        _formula(dcf_ws.cell(row_number, 3),
+                 f"=B{row_number}*'Deal_Control_&_Exec_Summary'!$B$23", "$#,##0.0")
+        _formula(dcf_ws.cell(row_number, 12),
+                 f"=B{row_number}*'Deal_Control_&_Exec_Summary'!$B$29", "$#,##0.0")
+        _formula(dcf_ws.cell(row_number, 13), f"=C{row_number}-L{row_number}", "$#,##0.0")
+        previous_debt = (
+            "'Deal_Control_&_Exec_Summary'!$B$30" if row_number == 6 else f"AB{previous_row}"
+        )
+        _formula(
+            dcf_ws.cell(row_number, 14),
+            f"={previous_debt}*('Deal_Control_&_Exec_Summary'!$B$9+3.25%)",
+            "$#,##0.0",
+        )
+        _formula(dcf_ws.cell(row_number, 15),
+                 f"=MAX(M{row_number}-N{row_number},0)*'Deal_Control_&_Exec_Summary'!$B$24",
+                 "$#,##0.0")
+        _formula(dcf_ws.cell(row_number, 4),
+                 f"=M{row_number}-MAX(M{row_number},0)*'Deal_Control_&_Exec_Summary'!$B$24",
+                 "$#,##0.0")
+        _formula(dcf_ws.cell(row_number, 5),
+                 f"=B{row_number}*'Deal_Control_&_Exec_Summary'!$B$25", "$#,##0.0")
+        _formula(dcf_ws.cell(row_number, 17),
+                 f"=B{row_number}*'Deal_Control_&_Exec_Summary'!$B$26/365", "$#,##0.0")
+        _formula(dcf_ws.cell(row_number, 18),
+                 f"=B{row_number}*'Deal_Control_&_Exec_Summary'!$B$27/365", "$#,##0.0")
+        _formula(dcf_ws.cell(row_number, 19),
+                 f"=B{row_number}*'Deal_Control_&_Exec_Summary'!$B$28/365", "$#,##0.0")
+        _formula(
+            dcf_ws.cell(row_number, 20),
+            f"=MAX({base_revenue_ref}*14%-{base_revenue_ref}*"
+            "'Deal_Control_&_Exec_Summary'!$B$28/365,0)",
+            "$#,##0.0",
+        )
+        _formula(dcf_ws.cell(row_number, 21),
+                 f"=Q{row_number}+R{row_number}-S{row_number}", "$#,##0.0")
+        prior_nwc = (
+            f"{base_revenue_ref}*('Deal_Control_&_Exec_Summary'!$B$26+"
+            "'Deal_Control_&_Exec_Summary'!$B$27-'Deal_Control_&_Exec_Summary'!$B$28)/365"
+            if row_number == 6 else f"U{previous_row}"
+        )
+        _formula(dcf_ws.cell(row_number, 22), f"=U{row_number}-{prior_nwc}", "$#,##0.0")
+        _formula(dcf_ws.cell(row_number, 16),
+                 f"=M{row_number}-N{row_number}-O{row_number}", "$#,##0.0")
+        _formula(dcf_ws.cell(row_number, 23),
+                 f"=P{row_number}+L{row_number}-V{row_number}", "$#,##0.0")
+        _formula(dcf_ws.cell(row_number, 24), f"=-E{row_number}", "$#,##0.0")
+        prior_ppe = (
+            f"{base_revenue_ref}*30%" if row_number == 6 else f"AC{previous_row}"
+        )
+        _formula(dcf_ws.cell(row_number, 26),
+                 f"=MIN({previous_debt},250,MAX(W{row_number}+X{row_number},0))",
+                 "$#,##0.0")
+        _formula(dcf_ws.cell(row_number, 25), f"=-Z{row_number}", "$#,##0.0")
+        prior_cash = "0" if row_number == 6 else f"AA{previous_row}"
+        _formula(dcf_ws.cell(row_number, 27),
+                 f"={prior_cash}+W{row_number}+X{row_number}+Y{row_number}", "$#,##0.0")
+        _formula(dcf_ws.cell(row_number, 28),
+                 f"={previous_debt}-Z{row_number}", "$#,##0.0")
+        _formula(dcf_ws.cell(row_number, 29),
+                 f"={prior_ppe}+E{row_number}-L{row_number}", "$#,##0.0")
+        _formula(dcf_ws.cell(row_number, 7),
+                 f"=AA{row_number}+Q{row_number}+R{row_number}+AC{row_number}", "$#,##0.0")
+        _formula(dcf_ws.cell(row_number, 8),
+                 f"=AB{row_number}+S{row_number}+T{row_number}", "$#,##0.0")
+        _formula(dcf_ws.cell(row_number, 9),
+                 f"={opening_equity}+SUM(P$6:P{row_number})", "$#,##0.0")
+        _formula(dcf_ws.cell(row_number, 10),
+                 f"=G{row_number}-(H{row_number}+I{row_number})", "$#,##0.00")
+        _formula(dcf_ws.cell(row_number, 6),
+                 f"=D{row_number}+L{row_number}-E{row_number}-V{row_number}", "$#,##0.0")
+        discount_row = row_number + 35
+        _formula(dcf_ws.cell(row_number, 11),
+                 f"=F{row_number}*C{discount_row}", "$#,##0.0")
 
     for row_number, label, formula, number_format in [
         (38, "WACC", "='Deal_Control_&_Exec_Summary'!B4", "0.00%"),
@@ -259,7 +439,7 @@ def build_excel(stage1, valuation, lbo, _stage3, annual, quarterly, peers) -> st
     ]:
         dcf_ws.cell(row_number, 1, label)
         _formula(dcf_ws.cell(row_number, 3), formula, number_format)
-    for row_number in range(41, 46):
+    for row_number in range(41, 47):
         year = row_number - 40
         dcf_ws.cell(row_number, 1, f"Year {year} Discount Factor")
         _formula(dcf_ws.cell(row_number, 3), f"=1/(1+$C$38)^{year}", "0.0000x")
@@ -285,6 +465,24 @@ def build_excel(stage1, valuation, lbo, _stage3, annual, quarterly, peers) -> st
         dcf_ws.cell(row_number, 1, label)
         _formula(dcf_ws.cell(row_number, 3), formula, number_format)
 
+    _section(dcf_ws, "E38", "Live WACC Build")
+    wacc_rows = [
+        (39, "Risk-free Rate", "='Deal_Control_&_Exec_Summary'!B34", "0.00%"),
+        (40, "Unlevered Beta", "='Deal_Control_&_Exec_Summary'!B35", "0.00x"),
+        (41, "Debt / Equity", "='Deal_Control_&_Exec_Summary'!B30/'Deal_Control_&_Exec_Summary'!B37", "0.00x"),
+        (42, "Levered Beta", "=F40*(1+(1-'Deal_Control_&_Exec_Summary'!B24)*F41)", "0.00x"),
+        (43, "Equity Risk Premium", "='Deal_Control_&_Exec_Summary'!B36", "0.00%"),
+        (44, "Cost of Equity", "=F39+F42*F43", "0.00%"),
+        (45, "Cost of Debt", "='Deal_Control_&_Exec_Summary'!B9+3.25%", "0.00%"),
+        (46, "Equity Weight", "='Deal_Control_&_Exec_Summary'!B37/('Deal_Control_&_Exec_Summary'!B37+'Deal_Control_&_Exec_Summary'!B30)", "0.00%"),
+        (47, "Debt Weight", "='Deal_Control_&_Exec_Summary'!B30/('Deal_Control_&_Exec_Summary'!B37+'Deal_Control_&_Exec_Summary'!B30)", "0.00%"),
+        (48, "Calculated WACC", "=F44*F46+F45*(1-'Deal_Control_&_Exec_Summary'!B24)*F47", "0.00%"),
+        (49, "Selected DCF WACC", "=C38", "0.00%"),
+    ]
+    for row_number, label, formula, number_format in wacc_rows:
+        dcf_ws.cell(row_number, 5, label)
+        _formula(dcf_ws.cell(row_number, 6), formula, number_format)
+
     lbo_ws = wb[names[4]]
     _section(lbo_ws, "A4", "Sources & Uses and 6-Year Debt Paydown ($M)")
     source_uses = [
@@ -308,9 +506,10 @@ def build_excel(stage1, valuation, lbo, _stage3, annual, quarterly, peers) -> st
         _formula(lbo_ws.cell(row_number, 3), formula, number_format)
 
     debt_headers = ["Year", "EBITDA", "Capex", "Beg RCF", "Beg TLA", "Beg TLB", "Beg Mezz",
-                    "Interest", "Cash Flow", "Mandatory TLA", "Mandatory TLB", "Excess Cash",
+                    "Cash Interest", "Cash Flow", "Mandatory TLA", "Mandatory TLB", "Excess Cash",
                     "RCF Repayment", "TLB Sweep", "End RCF", "End TLA", "End TLB",
-                    "End Mezz", "Cash Accrued", "Net Debt"]
+                    "End Mezz", "Cash Accrued", "Net Debt", "Delta NWC", "Cash Taxes",
+                    "CFADS", "PIK Interest", "RCF Draw", "TLA Sweep"]
     _section(lbo_ws, "A19", "Year-by-Year Debt Schedule")
     for column, heading in enumerate(debt_headers, 1):
         lbo_ws.cell(20, column, heading)
@@ -324,23 +523,47 @@ def build_excel(stage1, valuation, lbo, _stage3, annual, quarterly, peers) -> st
         lbo_ws.cell(row_number, 5, "=$C$9*28%" if index == 0 else f"=P{row_number-1}")
         lbo_ws.cell(row_number, 6, "=$C$9*52%" if index == 0 else f"=Q{row_number-1}")
         lbo_ws.cell(row_number, 7, "=$C$9*20%" if index == 0 else f"=R{row_number-1}")
-        lbo_ws.cell(row_number, 8,
-                    f"=D{row_number}*('Deal_Control_&_Exec_Summary'!$B$9+2.5%)"
-                    f"+E{row_number}*('Deal_Control_&_Exec_Summary'!$B$9+2.75%)"
-                    f"+F{row_number}*('Deal_Control_&_Exec_Summary'!$B$9+3.75%)"
-                    f"+G{row_number}*10%")
-        lbo_ws.cell(row_number, 9, f"=MAX(B{row_number}*(1-24%)-C{row_number}-H{row_number},0)")
-        lbo_ws.cell(row_number, 10, f"=E{row_number}*5%")
-        lbo_ws.cell(row_number, 11, f"=F{row_number}*1%")
-        lbo_ws.cell(row_number, 12, f"=MAX(I{row_number}-J{row_number}-K{row_number},0)")
+        _formula(lbo_ws.cell(row_number, 8),
+                 f"=D{row_number}*('Deal_Control_&_Exec_Summary'!$B$9+2.5%)"
+                 f"+E{row_number}*('Deal_Control_&_Exec_Summary'!$B$9+2.75%)"
+                 f"+F{row_number}*('Deal_Control_&_Exec_Summary'!$B$9+3.75%)+G{row_number}*8%",
+                 "$#,##0.0")
+        _formula(lbo_ws.cell(row_number, 21),
+                 f"='Stage2_3Statement_&_DCF'!V{forecast_row}", "$#,##0.0")
+        _formula(lbo_ws.cell(row_number, 24), f"=G{row_number}*2%", "$#,##0.0")
+        _formula(lbo_ws.cell(row_number, 22),
+                 f"=MAX('Stage2_3Statement_&_DCF'!M{forecast_row}-H{row_number}-X{row_number},0)"
+                 "*'Deal_Control_&_Exec_Summary'!$B$24", "$#,##0.0")
+        _formula(lbo_ws.cell(row_number, 23),
+                 f"=B{row_number}-V{row_number}-C{row_number}-U{row_number}", "$#,##0.0")
+        _formula(lbo_ws.cell(row_number, 9), f"=W{row_number}-H{row_number}", "$#,##0.0")
+        lbo_ws.cell(row_number, 10, f"=MIN(E{row_number},$C$9*28%*5%)")
+        lbo_ws.cell(row_number, 11, f"=MIN(F{row_number},$C$9*52%*1%)")
+        prior_cash = "0" if index == 0 else f"S{row_number-1}"
+        lbo_ws.cell(
+            row_number, 25,
+            f"=MIN(MAX(J{row_number}+K{row_number}-{prior_cash}-I{row_number},0),"
+            f"MAX($C$6*75%-D{row_number},0))",
+        )
+        lbo_ws.cell(
+            row_number, 12,
+            f"=MAX({prior_cash}+I{row_number}-J{row_number}-K{row_number},0)",
+        )
         lbo_ws.cell(row_number, 13, f"=MIN(D{row_number},L{row_number})")
         lbo_ws.cell(row_number, 14, f"=MIN(MAX(F{row_number}-K{row_number},0),MAX(L{row_number}-M{row_number},0))")
-        lbo_ws.cell(row_number, 15, f"=MAX(D{row_number}-M{row_number},0)")
-        lbo_ws.cell(row_number, 16, f"=MAX(E{row_number}-J{row_number},0)")
+        lbo_ws.cell(
+            row_number, 26,
+            f"=MIN(MAX(E{row_number}-J{row_number},0),MAX(L{row_number}-M{row_number}-N{row_number},0))",
+        )
+        lbo_ws.cell(row_number, 15, f"=MAX(D{row_number}-M{row_number}+Y{row_number},0)")
+        lbo_ws.cell(row_number, 16, f"=MAX(E{row_number}-J{row_number}-Z{row_number},0)")
         lbo_ws.cell(row_number, 17, f"=MAX(F{row_number}-K{row_number}-N{row_number},0)")
-        lbo_ws.cell(row_number, 18, f"=G{row_number}")
-        prior_cash = "0" if index == 0 else f"S{row_number-1}"
-        lbo_ws.cell(row_number, 19, f"={prior_cash}+MAX(L{row_number}-M{row_number}-N{row_number},0)")
+        lbo_ws.cell(row_number, 18, f"=G{row_number}+X{row_number}")
+        lbo_ws.cell(
+            row_number, 19,
+            f"=MAX({prior_cash}+I{row_number}-J{row_number}-K{row_number}"
+            f"-M{row_number}-N{row_number}-Z{row_number}+Y{row_number},0)",
+        )
         lbo_ws.cell(row_number, 20, f"=MAX(SUM(O{row_number}:R{row_number})-S{row_number},0)")
 
     _section(lbo_ws, "A28", "Five-Pillar Equity Value Creation Bridge")
@@ -360,6 +583,35 @@ def build_excel(stage1, valuation, lbo, _stage3, annual, quarterly, peers) -> st
     lbo_ws["C35"].number_format = "0.0%"
     lbo_ws["C36"].number_format = "0.00x"
 
+    entry_exit = lbo["sensitivity_matrices"]["Entry Multiple x Exit Multiple - IRR"]
+    _section(lbo_ws, "A39", "Live Gross IRR Sensitivity — Entry × Exit Multiple")
+    lbo_ws.cell(40, 1, "Entry \\ Exit")
+    for column, exit_case in enumerate(entry_exit.columns, 2):
+        lbo_ws.cell(40, column, float(exit_case)).number_format = '0.00"x"'
+    for row_number, entry_case in enumerate(entry_exit.index, 41):
+        lbo_ws.cell(row_number, 1, float(entry_case)).number_format = '0.00"x"'
+        for column in range(2, 2 + len(entry_exit.columns)):
+            exit_equity = f"MAX($B$25*{get_column_letter(column)}$40-$T$25,0)"
+            sponsor_equity = (
+                f"MAX($C$6*$A{row_number}+$C$13+1.5%*$C$6*$A{row_number}"
+                "+$C$12-$C$9,0.01)"
+            )
+            _formula(
+                lbo_ws.cell(row_number, column),
+                f"=POWER({exit_equity}/{sponsor_equity},1/5)-1",
+                "0.0%",
+            )
+    leverage_exit = lbo["sensitivity_matrices"]["Leverage x Exit Multiple - IRR"]
+    _section(lbo_ws, "A48", "Model Gross IRR Sensitivity — Leverage × Exit Multiple")
+    lbo_ws.cell(49, 1, "Leverage \\ Exit")
+    for column, exit_case in enumerate(leverage_exit.columns, 2):
+        lbo_ws.cell(49, column, float(exit_case)).number_format = '0.00"x"'
+    for row_number, leverage_case in enumerate(leverage_exit.index, 50):
+        lbo_ws.cell(row_number, 1, float(leverage_case)).number_format = '0.00"x"'
+        for column, exit_case in enumerate(leverage_exit.columns, 2):
+            lbo_ws.cell(row_number, column, float(leverage_exit.loc[leverage_case, exit_case]))
+            lbo_ws.cell(row_number, column).number_format = "0.0%"
+
     exit_ws = wb[names[5]]
     _section(exit_ws, "A4", "3-Path Exit, Timing, Recap & LP/GP/MIP Waterfall")
     for column, heading in enumerate(["Path", "Gross IRR", "Net LP IRR", "MOIC", "Exit EV", "Net Exit Equity"], 1):
@@ -372,13 +624,76 @@ def build_excel(stage1, valuation, lbo, _stage3, annual, quarterly, peers) -> st
         ("Dual-Track IPO", "='Stage2_Comps_&_PE_LBO'!B25*'Stage2_Comps_&_PE_LBO'!C15*(1-'Deal_Control_&_Exec_Summary'!B11)",
          "=(E8*(1-'Deal_Control_&_Exec_Summary'!B14)-'Stage2_Comps_&_PE_LBO'!T25)*97%"),
     ]
+    entry_date = date.fromisoformat(str(stage3["entry_date"]))
+    date_start = f"DATE({entry_date.year},{entry_date.month},{entry_date.day})"
+
+    def excel_exit_date(hold_year: int) -> str:
+        return f"DATE({entry_date.year + hold_year},{entry_date.month},{entry_date.day})"
+
     for row_number, (label, exit_ev_formula, equity_formula) in enumerate(scenario_formulas, 6):
         exit_ws.cell(row_number, 1, label)
         _formula(exit_ws.cell(row_number, 5), exit_ev_formula, "$#,##0.0")
         _formula(exit_ws.cell(row_number, 6), equity_formula, "$#,##0.0")
-        _formula(exit_ws.cell(row_number, 2), f"=POWER(F{row_number}/'Stage2_Comps_&_PE_LBO'!C14,1/5)-1", "0.0%")
-        _formula(exit_ws.cell(row_number, 3), f"=B{row_number}*94%", "0.0%")
+        exit_date_formula = excel_exit_date(5)
+        _formula(
+            exit_ws.cell(row_number, 2),
+            f"=IFERROR(XIRR(CHOOSE({{1,2}},-'Stage2_Comps_&_PE_LBO'!C14,F{row_number}),"
+            f"CHOOSE({{1,2}},{date_start},{exit_date_formula})),0)",
+            "0.0%",
+        )
         _formula(exit_ws.cell(row_number, 4), f"=F{row_number}/'Stage2_Comps_&_PE_LBO'!C14", "0.00x")
+
+    helper_headers = [
+        "LP Capital", "Management Rollover Capital", "Management MIP", "After MIP",
+        "Capital Paid", "LP Return of Capital", "Management Return of Capital",
+        "Preferred Paid", "LP Preferred", "Management Preferred", "Carry Base",
+        "GP Catch-Up", "Residual", "LP Residual", "GP Carry", "Management Residual",
+        "LP Distributions", "GP Distributions", "Management Distributions", "Check",
+    ]
+    for column, heading in enumerate(helper_headers, 7):
+        exit_ws.cell(5, column, heading)
+
+    def write_waterfall_helper(row_number: int, total_ref: str, hold_year: int = 5) -> None:
+        formulas = [
+            f"='Stage2_Comps_&_PE_LBO'!C14*(1-'Deal_Control_&_Exec_Summary'!B33)",
+            f"='Stage2_Comps_&_PE_LBO'!C14*'Deal_Control_&_Exec_Summary'!B33",
+            f"=MIN(MAX({total_ref}-'Stage2_Comps_&_PE_LBO'!C14,0)*'Deal_Control_&_Exec_Summary'!B32,{total_ref})",
+            f"=MAX({total_ref}-J{row_number},0)",
+            f"=MIN(J{row_number},G{row_number}+H{row_number})",
+            f"=K{row_number}*(1-'Deal_Control_&_Exec_Summary'!B33)",
+            f"=K{row_number}*'Deal_Control_&_Exec_Summary'!B33",
+            f"=MIN(MAX(J{row_number}-K{row_number},0),(G{row_number}+H{row_number})*((1+'Deal_Control_&_Exec_Summary'!B13)^{hold_year}-1))",
+            f"=N{row_number}*(1-'Deal_Control_&_Exec_Summary'!B33)",
+            f"=N{row_number}*'Deal_Control_&_Exec_Summary'!B33",
+            f"=MAX(J{row_number}-K{row_number}-N{row_number},0)",
+            f"=MIN(Q{row_number},IF('Deal_Control_&_Exec_Summary'!B12<1,O{row_number}*'Deal_Control_&_Exec_Summary'!B12/(1-'Deal_Control_&_Exec_Summary'!B12),0))",
+            f"=MAX(Q{row_number}-R{row_number},0)",
+            f"=S{row_number}*(1-'Deal_Control_&_Exec_Summary'!B12)*(1-'Deal_Control_&_Exec_Summary'!B33)",
+            f"=R{row_number}+S{row_number}*'Deal_Control_&_Exec_Summary'!B12",
+            f"=S{row_number}*(1-'Deal_Control_&_Exec_Summary'!B12)*'Deal_Control_&_Exec_Summary'!B33",
+            f"=L{row_number}+O{row_number}+T{row_number}",
+            f"=U{row_number}",
+            f"=M{row_number}+P{row_number}+V{row_number}+I{row_number}",
+            f"={total_ref}-W{row_number}-X{row_number}-Y{row_number}",
+        ]
+        for column, formula in enumerate(formulas, 7):
+            _formula(exit_ws.cell(row_number, column), formula, "$#,##0.0")
+
+    for row_number in range(6, 9):
+        exit_ws.cell(row_number, 7, None)
+        write_waterfall_helper(row_number, f"F{row_number}")
+        exit_date_formula = excel_exit_date(5)
+        net_irr_formula = (
+            f"=IFERROR(XIRR(CHOOSE({{1,2}},-G{row_number},W{row_number}),"
+            f"CHOOSE({{1,2}},{date_start},{exit_date_formula})),0)"
+        )
+        if row_number == 8:
+            net_irr_formula = (
+                f"=IFERROR(XIRR(CHOOSE({{1,2,3,4}},-G8,W8*40%,W8*30%,W8*30%),"
+                f"CHOOSE({{1,2,3,4}},{date_start},{exit_date_formula},"
+                f"{exit_date_formula}+180,{exit_date_formula}+365)),0)"
+            )
+        _formula(exit_ws.cell(row_number, 3), net_irr_formula, "0.0%")
 
     _section(exit_ws, "A12", "Y3-Y6 Optimal Exit Timing")
     for column, heading in enumerate(["Hold Year", "Gross IRR", "Net LP IRR", "MOIC", "Exit Equity"], 1):
@@ -387,45 +702,87 @@ def build_excel(stage1, valuation, lbo, _stage3, annual, quarterly, peers) -> st
         schedule_row = 20 + hold_year
         exit_ws.cell(row_number, 1, hold_year)
         _formula(exit_ws.cell(row_number, 5),
-                 f"='Stage2_Comps_&_PE_LBO'!B{schedule_row}*'Stage2_Comps_&_PE_LBO'!C15-'Stage2_Comps_&_PE_LBO'!T{schedule_row}",
+                 f"='Stage2_Comps_&_PE_LBO'!B{schedule_row}*'Stage2_Comps_&_PE_LBO'!C15*98.5%-'Stage2_Comps_&_PE_LBO'!T{schedule_row}",
                  "$#,##0.0")
-        _formula(exit_ws.cell(row_number, 2), f"=POWER(E{row_number}/'Stage2_Comps_&_PE_LBO'!C14,1/A{row_number})-1", "0.0%")
-        _formula(exit_ws.cell(row_number, 3), f"=B{row_number}*94%", "0.0%")
+        _formula(
+            exit_ws.cell(row_number, 2),
+            f"=IFERROR(XIRR(CHOOSE({{1,2}},-'Stage2_Comps_&_PE_LBO'!C14,E{row_number}),"
+            f"CHOOSE({{1,2}},{date_start},DATE({entry_date.year}+A{row_number},"
+            f"{entry_date.month},{entry_date.day}))),0)",
+            "0.0%",
+        )
         _formula(exit_ws.cell(row_number, 4), f"=E{row_number}/'Stage2_Comps_&_PE_LBO'!C14", "0.00x")
+        write_waterfall_helper(row_number, f"E{row_number}", hold_year)
+        _formula(
+            exit_ws.cell(row_number, 3),
+            f"=IFERROR(XIRR(CHOOSE({{1,2}},-G{row_number},W{row_number}),"
+            f"CHOOSE({{1,2}},{date_start},DATE({entry_date.year}+A{row_number},"
+            f"{entry_date.month},{entry_date.day}))),0)",
+            "0.0%",
+        )
 
     _section(exit_ws, "A20", "Year 3 Dividend Recap")
     recap_rows = [
         (21, "Year 3 EBITDA", "='Stage2_Comps_&_PE_LBO'!B23", "$#,##0.0"),
-        (22, "Year 3 Interest", "='Stage2_Comps_&_PE_LBO'!H23", "$#,##0.0"),
+        (22, "Year 3 Interest", "='Stage2_Comps_&_PE_LBO'!H23+'Stage2_Comps_&_PE_LBO'!X23", "$#,##0.0"),
         (23, "Year 3 Net Debt", "='Stage2_Comps_&_PE_LBO'!T23", "$#,##0.0"),
         (24, "Interest Coverage", "=C21/C22", "0.00x"),
         (25, "Recap Debt Capacity", "=C21*4.5", "$#,##0.0"),
-        (26, "Year 3 Dividend Recap", "=IF(C24>=2.25,MAX(C25-C23,0),0)", "$#,##0.0"),
+        (26, "Year 3 Dividend Recap",
+         "=IF(AND('Deal_Control_&_Exec_Summary'!B31=1,C24>=2.25),MAX(C25-C23,0),0)",
+         "$#,##0.0"),
+        (27, "Year-5 Post-Recap Net Debt",
+         "='Stage2_Comps_&_PE_LBO'!T25+C26*('Deal_Control_&_Exec_Summary'!B9+3.75%)*2",
+         "$#,##0.0"),
+        (28, "Year-5 Post-Recap Strategic Exit Equity",
+         "=MAX('Stage2_Comps_&_PE_LBO'!B25*('Stage2_Comps_&_PE_LBO'!C15+'Deal_Control_&_Exec_Summary'!B10)*98.5%-C27,0)",
+         "$#,##0.0"),
     ]
     for row_number, label, formula, number_format in recap_rows:
         exit_ws.cell(row_number, 1, label)
         _formula(exit_ws.cell(row_number, 3), formula, number_format)
 
-    _section(exit_ws, "A29", "4-Tier LP/GP/MIP Waterfall ($M)")
+    _section(exit_ws, "A29", "True European LP/GP/MIP Waterfall ($M)")
     waterfall_rows = [
         (30, "Total Distributable Exit Equity", "=F6", "$#,##0.0"),
-        (31, "LP Invested Capital", "='Stage2_Comps_&_PE_LBO'!C14*95%", "$#,##0.0"),
-        (32, "Management Rollover", "='Stage2_Comps_&_PE_LBO'!C14*5%", "$#,##0.0"),
-        (33, "Management MIP", "=MIN(MAX(C30-'Stage2_Comps_&_PE_LBO'!C14,0)*8%,C30)", "$#,##0.0"),
-        (34, "Distributable After Management", "=MAX(C30-C32-C33,0)", "$#,##0.0"),
-        (35, "LP Return of Capital", "=MIN(C34,C31)", "$#,##0.0"),
-        (36, "LP Preferred Return", "=MIN(MAX(C34-C35,0),C31*((1+'Deal_Control_&_Exec_Summary'!B13)^5-1))", "$#,##0.0"),
-        (37, "Carry Base", "=MAX(C34-C35-C36,0)", "$#,##0.0"),
-        (38, "GP Catch-Up", "=MIN(C37,C36*'Deal_Control_&_Exec_Summary'!B12/(1-'Deal_Control_&_Exec_Summary'!B12))", "$#,##0.0"),
-        (39, "Residual After Catch-Up", "=MAX(C37-C38,0)", "$#,##0.0"),
-        (40, "LP Residual Share", "=C39*(1-'Deal_Control_&_Exec_Summary'!B12)", "$#,##0.0"),
-        (41, "GP Carry", "=C38+C39*'Deal_Control_&_Exec_Summary'!B12", "$#,##0.0"),
-        (42, "LP Total Distributions", "=SUM(C35:C36)+C40", "$#,##0.0"),
-        (43, "GP Total Distributions", "=C41", "$#,##0.0"),
-        (44, "Management Total Distributions", "=C32+C33", "$#,##0.0"),
+        (31, "LP Invested Capital", "=G6", "$#,##0.0"),
+        (32, "Management Rollover Capital", "=H6", "$#,##0.0"),
+        (33, "Management MIP", "=I6", "$#,##0.0"),
+        (34, "Distributable After MIP", "=J6", "$#,##0.0"),
+        (35, "LP Return of Capital", "=L6", "$#,##0.0"),
+        (36, "LP Preferred Return", "=O6", "$#,##0.0"),
+        (37, "Carry Base", "=Q6", "$#,##0.0"),
+        (38, "GP Catch-Up", "=R6", "$#,##0.0"),
+        (39, "Residual After Catch-Up", "=S6", "$#,##0.0"),
+        (40, "LP Residual Share", "=T6", "$#,##0.0"),
+        (41, "GP Carry", "=U6", "$#,##0.0"),
+        (42, "LP Total Distributions", "=W6", "$#,##0.0"),
+        (43, "GP Total Distributions", "=X6", "$#,##0.0"),
+        (44, "Management Total Distributions", "=Y6", "$#,##0.0"),
         (45, "Conservation Check", "=C30-SUM(C42:C44)", "$#,##0.00"),
     ]
     for row_number, label, formula, number_format in waterfall_rows:
+        exit_ws.cell(row_number, 1, label)
+        _formula(exit_ws.cell(row_number, 3), formula, number_format)
+
+    _section(exit_ws, "A48", "Secondary Buyout (SBO) Feasibility")
+    sbo_rows = [
+        (49, "Year-5 EBITDA", "='Stage2_Comps_&_PE_LBO'!B25", "$#,##0.0"),
+        (50, "SBO Entry Multiple", "='Stage2_Comps_&_PE_LBO'!C15", '0.00"x"'),
+        (51, "SBO Entry Enterprise Value", "=C49*C50", "$#,##0.0"),
+        (52, "SBO Entry Debt", "=MIN(C49*5,C51*85%)", "$#,##0.0"),
+        (53, "SBO Sponsor Equity", "=MAX(C51-C52,0)", "$#,##0.0"),
+        (54, "Annual EBITDA Growth",
+         "=POWER(C49/'Stage1_QoE_NWC_&_Forensics'!C16,1/5)-1", "0.0%"),
+        (55, "Projected Year-5 EBITDA", "=C49*(1+C54)^5", "$#,##0.0"),
+        (56, "SBO Exit Enterprise Value", "=C55*C50", "$#,##0.0"),
+        (57, "SBO Exit Debt", "=C52*55%", "$#,##0.0"),
+        (58, "SBO Exit Equity", "=MAX(C56-C57,0)", "$#,##0.0"),
+        (59, "SBO Gross MOIC", "=IFERROR(C58/C53,0)", "0.00x"),
+        (60, "SBO Gross IRR", "=POWER(C59,1/5)-1", "0.0%"),
+        (61, "SBO Feasible", "=C60>=18%", "General"),
+    ]
+    for row_number, label, formula, number_format in sbo_rows:
         exit_ws.cell(row_number, 1, label)
         _formula(exit_ws.cell(row_number, 3), formula, number_format)
 
@@ -470,6 +827,16 @@ def build_excel(stage1, valuation, lbo, _stage3, annual, quarterly, peers) -> st
             source_ws.cell(source_row, 7, str(record.get("Provenance", "NASDAQ Consolidated Tape")))
             source_ws.cell(source_row, 8, "SEC_Primary_Financials_&_Peers")
             source_row += 1
+    spy_path = DATA_RAW_DIR / "spy_historical_closes_2y.csv"
+    if spy_path.exists():
+        spy = pd.read_csv(spy_path)
+        source_ws.cell(source_row, 1, "SPY")
+        source_ws.cell(source_row, 2, "0000884394")
+        source_ws.cell(source_row, 3, "Benchmark ETF daily close history")
+        source_ws.cell(source_row, 4, "data/raw/spy_historical_closes_2y.csv")
+        source_ws.cell(source_row, 5, str(spy["Date"].max()) if not spy.empty else "")
+        source_ws.cell(source_row, 7, f"SPY close history; {len(spy)} observations")
+        source_ws.cell(source_row, 8, "Stage2 valuation / market beta")
 
     for ws in wb.worksheets:
         for column in range(1, ws.max_column + 1):

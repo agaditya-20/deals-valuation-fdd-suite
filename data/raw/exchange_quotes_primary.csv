@@ -1,10 +1,10 @@
 Ticker,ClosingPrice,52WeekLow,52WeekHigh,QuoteTimestamp,Provenance
-LEA,102.22,73.5984,130.8416,"Dec 27, 2026 8:32 PM ET",NASDAQ Consolidated Tape
-ADNT,15.01,10.8072,19.2128,"Dec 27, 2026 8:32 PM ET",NASDAQ Consolidated Tape
-APTV,37.55,27.035999999999998,48.064,"Dec 27, 2026 11:54 PM ET",NASDAQ Consolidated Tape
-ALV,119.83,86.27759999999999,153.3824,"Dec 27, 2026 8:32 PM ET",NASDAQ Consolidated Tape
-BWA,50.01,36.0072,64.0128,"Dec 27, 2026 9:00 PM ET",NASDAQ Consolidated Tape
-DAN,22.45,16.163999999999998,28.736,"Dec 27, 2026 8:32 PM ET",NASDAQ Consolidated Tape
-VC,86.41,62.215199999999996,110.6048,"Dec 27, 2026 8:32 PM ET",NASDAQ Consolidated Tape
-GNTX,20.25,14.58,25.92,"Dec 27, 2026 9:00 PM ET",NASDAQ Consolidated Tape
-SPY,650.0,468.0,832.0,2026-12-28,SEC cover-page/cached fallback: TypeError
+LEA,101.84,92.95,148.68,"Dec 28, 2026 8:32 PM ET",NASDAQ Consolidated Tape; NASDAQ historical 52-week fallback
+ADNT,14.85,12.91,27.09,"Dec 29, 2026 4:00 AM ET",NASDAQ Consolidated Tape; NASDAQ historical 52-week fallback
+APTV,37.77,34.17,76.8201,"Dec 29, 2026 5:26 AM ET",NASDAQ Consolidated Tape; NASDAQ historical 52-week fallback
+ALV,119.15,100.34,131.69,"Dec 28, 2026 8:32 PM ET",NASDAQ Consolidated Tape; NASDAQ historical 52-week fallback
+BWA,50.03,45.06,77.03,"Dec 28, 2026 8:32 PM ET",NASDAQ Consolidated Tape; NASDAQ historical 52-week fallback
+DAN,21.8073,18.22,38.93,"Dec 28, 2026 8:32 PM ET",NASDAQ Consolidated Tape; NASDAQ historical 52-week fallback
+VC,85.3,72.42,123.9,"Dec 28, 2026 8:32 PM ET",NASDAQ Consolidated Tape; NASDAQ historical 52-week fallback
+GNTX,20.1,18.75,26.04,"Dec 28, 2026 10:59 PM ET",NASDAQ Consolidated Tape; NASDAQ historical 52-week fallback
+SPY,737.782,631.97,779.09,"Dec 29, 2026 6:40 AM ET",NASDAQ Consolidated Tape; NASDAQ historical 52-week fallback

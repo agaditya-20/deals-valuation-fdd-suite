@@ -27,7 +27,6 @@ def generate_charts(stage1: dict, valuation: dict, lbo: dict, stage3: dict) -> l
     labels=["Reported EBITDA"]+list(stage1["qoe_adjustments"].keys())+["QoE-Adjusted EBITDA"]
     adjustments=list(stage1["qoe_adjustments"].values())
     current=stage1["reported_ebitda"]
-    bottoms=[0]+[current]
     heights=[stage1["reported_ebitda"]]+adjustments+[stage1["qoe_ebitda"]]
     axs[0].bar(labels[0],heights[0],color=PALETTE["navy"])
     cumulative=current
@@ -96,7 +95,7 @@ def generate_charts(stage1: dict, valuation: dict, lbo: dict, stage3: dict) -> l
     axs[1].legend(lines+lines2,labels+labels2,bbox_to_anchor=(0.5,1.12),loc="lower center",ncol=3)
     paths.append(_save(fig,"stage1_forensics_dashboard.png"))
 
-    fig, axs=plt.subplots(1,2,figsize=(14,6))
+    fig, axs=plt.subplots(1,3,figsize=(18,6))
     f=valuation["football_field"]
     comp_low = valuation["ev_ebitda_comp_price_range"]["Low"]
     comp_high = valuation["ev_ebitda_comp_price_range"]["High"]
@@ -112,16 +111,19 @@ def generate_charts(stage1: dict, valuation: dict, lbo: dict, stage3: dict) -> l
     widths=np.array(high)-np.array(low)
     colors=[PALETTE["navy"],PALETTE["blue"],PALETTE["purple"],PALETTE["emerald"],PALETTE["amber"],PALETTE["gray"]]
     axs[0].barh(y,widths,left=low,color=colors)
-    axs[0].plot(ability, y[4], marker="|", markersize=18, markeredgewidth=3, color=PALETTE["amber"])
+    axs[0].plot(
+        ability, y[4], marker="D", markersize=7, markeredgewidth=1.5,
+        color=PALETTE["amber"], markeredgecolor=PALETTE["navy"],
+    )
     axs[0].set_yticks(y,methods)
     axs[0].axvline(valuation["current_price"],ls="--",color=PALETTE["red"],lw=2,label=f"Current: ${valuation['current_price']:,.2f}")
     for i,(lo,hi) in enumerate(zip(low,high)):
         if i == 4:
-            text = f"\\${lo:,.2f}"
+            text = f"${lo:,.2f}"
         elif i in (0, 1):
-            text = f"\\${lo:,.2f} – \\${hi:,.2f}"
+            text = f"${lo:,.2f} – ${hi:,.2f}"
         else:
-            text = f"\\${lo:,.0f} – \\${hi:,.0f}"
+            text = f"${lo:,.0f} – ${hi:,.0f}"
         axs[0].text(hi+3,i,text,ha="left",va="center",color=PALETTE["navy"],fontsize=8,fontweight="bold")
     axs[0].set_xlabel("Implied Share Price ($/share)")
     axs[0].set_title("Valuation Football Field")
@@ -137,6 +139,23 @@ def generate_charts(stage1: dict, valuation: dict, lbo: dict, stage3: dict) -> l
     axs[1].set_ylabel("Simulated Draws")
     axs[1].set_title(f"Monte Carlo DCF — Upside Prob: {valuation['prob_upside']:.1%}")
     axs[1].legend(loc="upper right")
+    sensitivity = lbo["sensitivity_matrices"]["Entry Multiple x Exit Multiple - IRR"]
+    heatmap = axs[2].imshow(
+        sensitivity.to_numpy(dtype=float) * 100, cmap="RdYlGn", aspect="auto",
+        origin="lower",
+    )
+    axs[2].set_xticks(
+        np.arange(len(sensitivity.columns)),
+        [f"{value:.1f}x" for value in sensitivity.columns],
+    )
+    axs[2].set_yticks(
+        np.arange(len(sensitivity.index)),
+        [f"{value:.2f}x" for value in sensitivity.index],
+    )
+    axs[2].set_xlabel("Exit Multiple")
+    axs[2].set_ylabel("Entry Multiple")
+    axs[2].set_title("LBO Gross IRR Sensitivity")
+    fig.colorbar(heatmap, ax=axs[2], label="Gross IRR (%)")
     paths.append(_save(fig,"stage2_valuation_football_field_and_mc.png"))
 
     fig, axs=plt.subplots(1,2,figsize=(14,6))
@@ -172,7 +191,7 @@ def generate_charts(stage1: dict, valuation: dict, lbo: dict, stage3: dict) -> l
     fig,axs=plt.subplots(1,3,figsize=(17,6))
     names=list(stage3["exits"])
     gross=[stage3["exits"][n]["GrossIRR"]*100 for n in names]
-    net=[stage3["exits"][n].get("NetLPIRR",stage3["exits"][n]["GrossIRR"]*.94)*100 for n in names]
+    net=[stage3["exits"][n]["NetLPIRR"]*100 for n in names]
     x=np.arange(len(names)); width=.35
     axs[0].bar(x-width/2,gross,width,label="Gross IRR",color=PALETTE["blue"])
     axs[0].bar(x+width/2,net,width,label="Net LP IRR",color=PALETTE["emerald"])
@@ -190,13 +209,42 @@ def generate_charts(stage1: dict, valuation: dict, lbo: dict, stage3: dict) -> l
     axs[1].set_xlabel("Hold Year"); axs[1].set_ylabel("IRR (%)")
     axs[1].set_title("Optimal Exit Timing"); axs[1].legend()
     wf=stage3["waterfall"]
-    dist_names=["LP Return of Capital","LP Preferred Return","LP Residual Share","GP Carry","Management MIP"]
-    dist_vals=[wf.get("LP_Return_Capital",0),wf.get("LP_Preferred",0),wf.get("LP_Residual",0),wf["GP_Carry"],wf["Management_MIP"]]
-    dist_vals=[max(v,0) for v in dist_vals]
-    axs[2].barh(dist_names,dist_vals,color=[PALETTE["navy"],PALETTE["blue"],PALETTE["sky"],PALETTE["purple"],PALETTE["amber"]])
-    for i,v in enumerate(dist_vals): axs[2].text(v,i,f"${v:,.0f}",ha="left",va="center",fontweight="bold")
-    axs[2].set_xlim(right=max(dist_vals)*1.22)
-    axs[2].set_xlabel("Proceeds ($M)")
-    axs[2].set_title("Distribution Waterfall")
+    dist_names=[
+        "Total Exit Proceeds", "LP Return of Capital", "LP Preferred",
+        "LP Residual", "GP Carry", "Management Rollover & MIP", "Unallocated",
+    ]
+    dist_vals=[
+        wf["Total_Distributable_Exit_Equity"], -wf["LP_Return_Capital"],
+        -wf["LP_Preferred"], -wf["LP_Residual"], -wf["GP_Carry"],
+        -wf["Management_Rollover_and_MIP"], wf["Difference"],
+    ]
+    axs[2].bar(
+        np.arange(len(dist_names)), [abs(value) for value in dist_vals],
+        bottom=[
+            0 if index == 0 else sum(dist_vals[:index])
+            if value < 0 else sum(dist_vals[:index])
+            for index, value in enumerate(dist_vals)
+        ],
+        color=[
+            PALETTE["navy"], PALETTE["blue"], PALETTE["sky"], PALETTE["teal"],
+            PALETTE["purple"], PALETTE["amber"], PALETTE["emerald"],
+        ],
+    )
+    for index, value in enumerate(dist_vals):
+        end = sum(dist_vals[:index + 1])
+        axs[2].text(
+            index, max(end, 0) + max(wf["Total"], 1) * 0.015,
+            f"${abs(value):,.0f}", ha="center", va="bottom", fontsize=8,
+        )
+    axs[2].set_xticks(np.arange(len(dist_names)), dist_names, rotation=25, ha="right")
+    axs[2].set_ylabel("Distributable Proceeds ($M)")
+    recap_context = "with dividend recap" if stage3["recap"]["Enabled"] else "without dividend recap"
+    exit_path = "Strategic Trade Sale"
+    exit_date = stage3["exits"][exit_path]["ExitDate"]
+    axs[2].set_title(
+        f"Year-5 {exit_path} · {exit_date} · {recap_context}\n"
+        f"Conservation check: ${wf['Difference']:,.3f}M"
+    )
+    axs[2].axhline(0, color="black", linewidth=0.8)
     paths.append(_save(fig,"stage3_exit_comparison_and_waterfall.png"))
     return paths

@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import json
 import time
-from pathlib import Path
 
 import pandas as pd
 import requests
@@ -15,7 +14,18 @@ TAG_PRIORITY = {
     "Revenue": ["Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax", "SalesRevenueNet"],
     "EBIT": ["OperatingIncomeLoss", "IncomeLossFromContinuingOperationsBeforeInterestExpenseInterestIncomeIncomeTaxesExtraordinaryItemsNoncontrollingInterestsNet", "IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest"],
     "DA": ["DepreciationDepletionAndAmortization", "DepreciationAndAmortization", "Depreciation", "AmortizationOfIntangibleAssets"],
-    "Restructuring": ["RestructuringCharges", "RestructuringSettlementAndImpairmentProvisions"],
+    "GrossProfit": ["GrossProfit"],
+    "CostOfRevenue": ["CostOfRevenue", "CostOfGoodsAndServicesSold", "CostOfGoodsAndServicesSoldExcludingDepreciationDepletionAndAmortization"],
+    "SGA": ["SellingGeneralAndAdministrativeExpense"],
+    "InterestExpense": ["InterestExpenseNonoperating", "InterestAndDebtExpense"],
+    "IncomeTaxExpense": ["IncomeTaxExpenseBenefit"],
+    "Restructuring": ["RestructuringCharges"],
+    "RestructuringAndImpairment": ["RestructuringCostsAndAssetImpairmentCharges",
+                                   "RestructuringSettlementAndImpairmentProvisions"],
+    "RestructuringCashPayments": ["PaymentsForRestructuring"],
+    "ImpairmentHeldForUse": ["ImpairmentOfLongLivedAssetsHeldForUse"],
+    "ImpairmentDisposed": ["ImpairmentOfLongLivedAssetsToBeDisposedOf"],
+    "OtherAssetImpairment": ["OtherAssetImpairmentCharges"],
     "SBC": ["ShareBasedCompensation", "ShareBasedCompensationArrangementByShareBasedPaymentAward"],
     "LeaseLiability": ["OperatingLeaseLiability", "FinanceLeaseLiability", "LeaseLiability"],
     "PensionLiability": ["DefinedBenefitPlanAmountsRecognizedInBalanceSheet",
@@ -36,7 +46,18 @@ TAG_PRIORITY = {
     "NetIncome": ["NetIncomeLoss"],
     "TotalAssets": ["Assets"],
     "TotalLiabilities": ["Liabilities"],
+    "CurrentAssets": ["AssetsCurrent"],
+    "CurrentLiabilities": ["LiabilitiesCurrent"],
+    "RetainedEarnings": ["RetainedEarningsAccumulatedDeficit"],
+    "PPENet": ["PropertyPlantAndEquipmentNet"],
     "Equity": ["StockholdersEquity"],
+}
+
+ANNUAL_FLOW_FIELDS = {
+    "Revenue", "EBIT", "DA", "GrossProfit", "CostOfRevenue", "SGA", "InterestExpense",
+    "IncomeTaxExpense", "Restructuring", "RestructuringAndImpairment",
+    "RestructuringCashPayments", "ImpairmentHeldForUse", "ImpairmentDisposed",
+    "OtherAssetImpairment", "SBC", "Capex", "CFO", "NetIncome",
 }
 
 
@@ -85,7 +106,7 @@ def fetch_submissions(ticker: str, cik_map: dict[str, str], refresh: bool = Fals
 
 
 def _first_tag_value(units: dict, tags: list[str], end: str | None = None, fy: int | None = None,
-                     forms: tuple[str, ...] = ("10-K",)) -> float | None:
+                     forms: tuple[str, ...] = ("10-K",), annual_duration: bool = False) -> float | None:
     for tag in tags:
         fact = units.get(tag)
         if not fact:
@@ -99,6 +120,13 @@ def _first_tag_value(units: dict, tags: list[str], end: str | None = None, fy: i
                     continue
                 if fy is not None and row.get("fy") != fy:
                     continue
+                if annual_duration:
+                    if not row.get("start"):
+                        continue
+                    from datetime import date
+                    duration = (date.fromisoformat(row["end"]) - date.fromisoformat(row["start"])).days + 1
+                    if not 350 <= duration <= 370:
+                        continue
                 if "val" in row:
                     candidates.append((row.get("filed", ""), float(row["val"])))
             if candidates:
@@ -133,12 +161,30 @@ def _annual_frame(facts: dict, years: int = 6) -> pd.DataFrame:
         end = unique_rows[year][2]
         row = {"Fiscal_Year": year, "Fiscal_Period_End": end}
         for name, tags in TAG_PRIORITY.items():
-            row[name] = _first_tag_value(units, tags, end=end, forms=("10-K",))
+            row[name] = _first_tag_value(
+                units, tags, end=end, forms=("10-K",), annual_duration=name in ANNUAL_FLOW_FIELDS
+            )
             if row[name] is None:
-                row[name] = _first_tag_value(units, tags, fy=year, forms=("10-K",))
+                row[name] = _first_tag_value(
+                    units, tags, fy=year, forms=("10-K",), annual_duration=name in ANNUAL_FLOW_FIELDS
+                )
+        impairment_values = [
+            row.get(field) for field in ("ImpairmentHeldForUse", "ImpairmentDisposed", "OtherAssetImpairment")
+            if row.get(field) is not None
+        ]
+        if impairment_values:
+            row["Impairment"] = sum(impairment_values)
+        if row.get("RestructuringAndImpairment") is not None:
+            impairment_components = sum(
+                row.get(field) or 0
+                for field in ("ImpairmentHeldForUse", "ImpairmentDisposed", "OtherAssetImpairment")
+            )
+            if row.get("Restructuring") is None:
+                row["Restructuring"] = max(row["RestructuringAndImpairment"] - impairment_components, 0)
+        if row.get("GrossProfit") is None and row.get("CostOfRevenue") is not None:
+            row["GrossProfit"] = row["Revenue"] - row["CostOfRevenue"]
         if row.get("TotalLiabilities") is None and row.get("TotalAssets") is not None and row.get("Equity") is not None:
             row["TotalLiabilities"] = row["TotalAssets"] - row["Equity"]
-        revenue = row["Revenue"]
         ebitda = (row["EBIT"] or 0) + (row["DA"] or 0)
         row["ReportedEBITDA"] = ebitda
         rows.append(row)

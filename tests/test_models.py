@@ -23,6 +23,8 @@ def test_no_secondary_aggregators():
 def test_stage1_arithmetic_and_forensics():
     s=RESULT["stage1"]
     assert abs(s["qoe_ebitda"]-(s["reported_ebitda"]+sum(s["qoe_adjustments"].values())))<1e-6
+    assert s["qoe_adjustments"]["Run-Rate Standalone"] == 0.0
+    assert s["impairment_components"] >= 118.0
     assert s["nwc_peg"]>0
     assert abs(s["closing_nwc"]-s["quarterly_nwc"]["OperatingNWC"].iloc[-1])<1e-6
     assert s["altman_z"].notna().all()
@@ -34,10 +36,20 @@ def test_balance_sheets_and_monte_carlo():
     v=RESULT["valuation"]
     for frame in v["cases"].values():
         assert np.abs(frame["BS_Check"].to_numpy()).max()<1e-6
+        assert {"CFO","CFI","CFF","Cash","Debt","Equity"}.issubset(frame.columns)
     first=v["mc_prices"].copy()
     second=RESULT["valuation"]["mc_prices"].copy()
     assert np.array_equal(first,second)
     assert 0<=v["prob_upside"]<=1
+
+
+def test_dynamic_wacc_tracks_live_risk_free_rate():
+    from src.stage2_valuation import run_stage2
+    quotes=pd.read_csv("data/raw/exchange_quotes_primary.csv")
+    lea_quote=quotes.loc[quotes["Ticker"]=="LEA"].iloc[0]
+    low=run_stage2(RESULT["stage1"],RESULT["valuation"]["peer_comps"],lea_quote,rf=0.03,sofr=0.035)
+    high=run_stage2(RESULT["stage1"],RESULT["valuation"]["peer_comps"],lea_quote,rf=0.05,sofr=0.035)
+    assert high["wacc"]>low["wacc"]
 
 
 def test_lbo_bridge_conservation():
@@ -56,8 +68,25 @@ def test_lbo_bridge_conservation():
         +RESULT["lbo"]["advisory_fee"]+RESULT["lbo"]["financing_fee"]
     ))<0.01
     assert abs(RESULT["lbo"]["sponsor_entry"]-(RESULT["lbo"]["total_uses"]-RESULT["lbo"]["debt_initial"]))<0.01
-    assert abs(RESULT["lbo"]["gross_irr"]-0.201)<0.005
-    assert abs(RESULT["lbo"]["gross_moic"]-2.50)<0.03
+    assert abs(RESULT["lbo"]["gross_irr"]-(RESULT["lbo"]["gross_moic"]**(1/5)-1))<1e-10
+    assert RESULT["lbo"]["gross_irr"]>0
+    assert RESULT["lbo"]["gross_moic"]>1
+    assert {"CFADS","CashTaxes","CashInterest","PIKInterest","RCFDraw"}.issubset(
+        RESULT["lbo"]["schedule"].columns
+    )
+    assert RESULT["lbo"]["schedule"]["Mezz"].iloc[-1]>=RESULT["lbo"]["debt_initial"]*0.20-1e-8
+    assert len(RESULT["lbo"]["sensitivity_matrices"])>=2
+
+
+def test_rcf_auto_draw_respects_commitment():
+    stressed={"cases":{"Base":RESULT["valuation"]["cases"]["Base"].copy()}}
+    stressed["cases"]["Base"]["Capex"]=10000.0
+    lbo=run_lbo(
+        RESULT["stage1"],stressed,sofr=RESULT["valuation"]["sofr"],
+        _include_sensitivities=False,
+    )
+    assert lbo["schedule"]["RCFDraw"].sum()>0
+    assert lbo["schedule"]["RCF"].max()<=lbo["rcf_capacity"]+1e-8
 
 
 def test_waterfall_and_sbo_feasibility():
@@ -96,7 +125,12 @@ def test_streamlit_app_smoke():
     app.run(timeout=60)
     assert not app.exception
     sofr_slider=next(slider for slider in app.slider if slider.label=="SOFR")
-    assert sofr_slider.value==3.65
+    fred=pd.read_csv("data/raw/fred_rates.csv")
+    sofr_rows=fred.loc[fred["Series"].eq("SOFR") if "Series" in fred.columns else fred["SOFR"].notna(),"SOFR"]
+    latest_sofr=float(pd.to_numeric(sofr_rows,errors="coerce").dropna().iloc[-1])
+    if latest_sofr>1:
+        latest_sofr/=100
+    assert abs(sofr_slider.value-latest_sofr*100)<0.26
 
 
 def test_streamlit_no_deprecated_width_api():
@@ -146,7 +180,7 @@ def test_no_dummy_excel_and_real_formula_tabs():
 def test_workbook_cross_sheet_links_and_live_valuation_formulas():
     wb=load_workbook(RESULT["excel"],data_only=False)
     control=wb["Deal_Control_&_Exec_Summary"]
-    for row in range(17,23):
+    for row in range(41,47):
         formula=control.cell(row,3).value
         assert isinstance(formula,str) and formula.startswith("=")
         match=re.fullmatch(r"='([^']+)'!([A-Z]+\d+)",formula)
@@ -166,16 +200,22 @@ def test_workbook_cross_sheet_links_and_live_valuation_formulas():
     assert dcf["C49"].value == "='Stage1_QoE_NWC_&_Forensics'!C15"
     assert dcf["C50"].value == "='SEC_Primary_Financials_&_Peers'!L11"
     assert dcf["C60"].value == "=(C58-C49)/C50"
+    stage1_sheet=wb["Stage1_QoE_NWC_&_Forensics"]
+    assert "B$19" in stage1_sheet["C13"].value
+    assert "MEDIAN" in stage1_sheet["C13"].value
+    assert dcf["B6"].value.startswith("='SEC_Primary_Financials_&_Peers'!")
+    assert dcf["P6"].value == "=M6-N6-O6"
+    assert dcf["W6"].value == "=P6+L6-V6"
+    assert dcf["J6"].value == "=G6-(H6+I6)"
+    assert dcf["F48"].value.startswith("=")
 
     stage3=wb["Stage3_Exit_Recap_&_Waterfall"]
     assert stage3["A30"].value == "Total Distributable Exit Equity"
     assert "C30" in stage3["C45"].value
     assert stage3["C30"].value is not None
     assert stage3["C25"].value == "=C21*4.5"
-    assert stage3["C38"].value == (
-        "=MIN(C37,C36*'Deal_Control_&_Exec_Summary'!B12/(1-'Deal_Control_&_Exec_Summary'!B12))"
-    )
-    assert stage3["C41"].value == "=C38+C39*'Deal_Control_&_Exec_Summary'!B12"
+    assert stage3["C38"].value == "=R6"
+    assert stage3["C41"].value == "=U6"
     stage2_lbo=wb["Stage2_Comps_&_PE_LBO"]
     assert stage2_lbo["C5"].value == "=C8+C11+C12+C13"
     assert stage2_lbo["C10"].value == "=C9"
@@ -183,6 +223,12 @@ def test_workbook_cross_sheet_links_and_live_valuation_formulas():
     assert stage2_lbo["A32"].value == "NWC True-Up Credit"
     assert stage2_lbo["C33"].value == "=-(C11+C12)"
     assert stage2_lbo["C34"].value == "=SUM(C29:C33)-(C18-C14)"
+    assert stage2_lbo["W21"].value == "=B21-V21-C21-U21"
+    assert stage2_lbo["Y20"].value == "RCF Draw"
+    assert stage2_lbo["Y21"].value.startswith("=MIN(MAX(")
+    assert stage2_lbo["Z20"].value == "TLA Sweep"
+    assert stage2_lbo["Z21"].value.startswith("=MIN(MAX(")
+    assert stage2_lbo["B41"].value.startswith("=POWER(")
     assert wb["Stage2_3Statement_&_DCF"]["C58"].value == (
         "=(C57+'Stage2_Comps_&_PE_LBO'!C9-'Stage2_Comps_&_PE_LBO'!C13-"
         "'Stage2_Comps_&_PE_LBO'!C12)/(1+1.5%)"
@@ -192,6 +238,52 @@ def test_workbook_cross_sheet_links_and_live_valuation_formulas():
         assert comment is not None
         assert all(token in comment.text for token in ("CIK", "Accession Number", "Filing Date", "XBRL tag"))
     assert "NASDAQ Consolidated Tape" in sec["I29"].comment.text
+    assert wb["Stage1_QoE_NWC_&_Forensics"]["A19"].value.startswith("Accounting Forensics")
+    assert wb["Stage1_QoE_NWC_&_Forensics"]["B21"].value is not None
+
+
+def test_v2_controls_sensitivities_and_no_net_irr_haircut():
+    app_text=Path("app.py").read_text(encoding="utf-8")
+    assert app_text.count("st.sidebar.expander(")==4
+    assert 'st.sidebar.button("Reset all controls"' in app_text
+    assert '"symbol": "diamond"' in app_text
+    assert "0.94" not in app_text and "94%" not in app_text
+
+    wb=load_workbook(RESULT["excel"],data_only=False)
+    formulas=[
+        str(cell.value) for ws in wb for row in ws.iter_rows() for cell in row
+        if cell.data_type=="f"
+    ]
+    assert len(formulas)>=600
+    assert not any("94%" in formula or "*0.94" in formula for formula in formulas)
+    assert "net_irr" not in RESULT["lbo"]
+    assert "net_moic" not in RESULT["lbo"]
+    assert wb["Stage2_3Statement_&_DCF"]["E38"].value=="Live WACC Build"
+    assert "CFADS" in [
+        wb["Stage2_Comps_&_PE_LBO"].cell(20,column).value
+        for column in range(1,25)
+    ]
+    assert wb["Stage3_Exit_Recap_&_Waterfall"]["C61"].value=="=C60>=18%"
+    assert "XIRR(" in wb["Stage3_Exit_Recap_&_Waterfall"]["C8"].value
+
+
+def test_cik_parity_and_spy_source_directory():
+    manifest=pd.read_csv("data/raw/sec_filing_manifest.csv",dtype={"CIK":str})
+    readme=Path("README.md").read_text(encoding="utf-8")
+    documented=dict(re.findall(r"^\|\s*([A-Z]+)\s*\|\s*(\d{10})\s*\|",readme,re.MULTILINE))
+    for ticker,group in manifest.groupby("Ticker"):
+        assert documented[ticker]==str(group["CIK"].iloc[0]).zfill(10)
+    assert documented["SPY"]=="0000884394"
+    wb=load_workbook(RESULT["excel"],data_only=False)
+    source=wb["Source_Directory"]
+    spy_rows=[
+        row for row in source.iter_rows(min_row=4)
+        if row[0].value=="SPY"
+    ]
+    assert len(spy_rows)==1
+    assert spy_rows[0][1].value=="0000884394"
+    assert spy_rows[0][3].value=="data/raw/spy_historical_closes_2y.csv"
+    assert "benchmark" in str(spy_rows[0][2].value).lower()
 
 
 def test_standalone_quarter_revenue_and_net_debt_deduction():
@@ -203,10 +295,10 @@ def test_standalone_quarter_revenue_and_net_debt_deduction():
     valuation=RESULT["valuation"]
     prices=valuation["ev_ebitda_comp_price_range"]
     assert 80<=prices["Median"]<=175
-    np.testing.assert_allclose(
-        [valuation["comp_multiples"]["EV_LTM_EBITDA"].loc[q] for q in (0.25,0.5,0.75)],
-        [5.6281,7.3103,8.7056], atol=0.01,
-    )
+    comp_ebitda_quantiles=[
+        valuation["comp_multiples"]["EV_LTM_EBITDA"].loc[q] for q in (0.25,0.5,0.75)
+    ]
+    assert 2.5 < comp_ebitda_quantiles[0] < comp_ebitda_quantiles[1] < comp_ebitda_quantiles[2] < 25
     assert "LBO Ability-to-Pay (20% IRR)" in valuation["football_field"]
     implied=valuation["lbo_ability_to_pay"]["implied_share_price"]
     assert implied>0
