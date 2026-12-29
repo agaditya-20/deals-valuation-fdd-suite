@@ -2,6 +2,7 @@
 import ast
 from pathlib import Path
 import re
+import subprocess
 
 import numpy as np
 import pandas as pd
@@ -38,10 +39,64 @@ def test_balance_sheets_and_monte_carlo():
     for frame in v["cases"].values():
         assert np.abs(frame["BS_Check"].to_numpy()).max()<1e-6
         assert {"CFO","CFI","CFF","Cash","Debt","Equity"}.issubset(frame.columns)
+    base = v["cases"]["Base"]
+    assert 34 <= base["DeltaNWC"].iloc[0] <= 45
+    assert base["UFCF"].iloc[0] > 0
+    assert base["Cash"].iloc[0] > 0
     first=v["mc_prices"].copy()
     second=RESULT["valuation"]["mc_prices"].copy()
     assert np.array_equal(first,second)
     assert 0<=v["prob_upside"]<=1
+
+
+def test_cached_excel_forecast_and_ipo_parity():
+    workbook_path = Path(RESULT["excel"]).resolve()
+    escaped_path = str(workbook_path).replace("'", "''")
+    powershell = (
+        "$ErrorActionPreference='Stop'; "
+        "$excel=New-Object -ComObject Excel.Application; "
+        "$excel.Visible=$false; $excel.DisplayAlerts=$false; "
+        f"$workbook=$excel.Workbooks.Open('{escaped_path}'); "
+        "try { $excel.CalculateFullRebuild(); $workbook.Save(); $workbook.Close($true) } "
+        "finally { $excel.Quit(); "
+        "[System.Runtime.InteropServices.Marshal]::ReleaseComObject($workbook) | Out-Null; "
+        "[System.Runtime.InteropServices.Marshal]::ReleaseComObject($excel) | Out-Null }"
+    )
+    subprocess.run(
+        ["powershell", "-NoProfile", "-Command", powershell],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+    formulas = load_workbook(workbook_path, data_only=False)
+    cached = load_workbook(workbook_path, data_only=True)
+    missing_cached_values = [
+        cell.coordinate
+        for formula_sheet, cached_sheet in zip(formulas.worksheets, cached.worksheets)
+        for row in formula_sheet.iter_rows()
+        for cell in row
+        if cell.data_type == "f" and cached_sheet[cell.coordinate].value is None
+    ]
+    assert not missing_cached_values
+    excel_errors = [
+        (sheet.title, cell.coordinate, cell.value)
+        for sheet in cached.worksheets
+        for row in sheet.iter_rows()
+        for cell in row
+        if cell.data_type == "e" or (
+            isinstance(cell.value, str) and cell.value.startswith("#")
+        )
+    ]
+    assert not excel_errors
+
+    dcf = cached["Stage2_3Statement_&_DCF"]
+    assert max(abs(dcf[f"J{row}"].value) for row in range(6, 12)) < 1e-4
+    assert dcf["F6"].value > 0
+    stage3 = cached["Stage3_Exit_Recap_&_Waterfall"]
+    ipo = RESULT["stage3"]["exits"]["Dual-Track IPO"]
+    assert abs(stage3["B8"].value - ipo["GrossIRR"]) < 0.002
+    assert abs(stage3["C8"].value - ipo["NetLPIRR"]) < 0.002
 
 
 def test_dynamic_wacc_tracks_live_risk_free_rate():

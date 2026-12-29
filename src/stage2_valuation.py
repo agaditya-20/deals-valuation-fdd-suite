@@ -8,7 +8,9 @@ import pandas as pd
 def _forecast_case(base_revenue: float, ebitda_margin: float, dso: float, dio: float,
                    dpo: float, growth: float, tax_rate: float, capex_pct: float,
                    debt_start: float = 1800.0, sofr: float = 0.0365,
-                   ramp_bps: float = 0.0, stage1: dict | None = None) -> pd.DataFrame:
+                   ramp_bps: float = 0.0, stage1: dict | None = None,
+                   prepaids_pct_revenue: float = 0.0,
+                   accrued_liabilities_pct_revenue: float = 0.0) -> pd.DataFrame:
     """Build an integrated six-year operating forecast and balance sheet."""
     years = np.arange(1, 7)
     revenue = base_revenue * (1 + growth) ** years
@@ -24,12 +26,19 @@ def _forecast_case(base_revenue: float, ebitda_margin: float, dso: float, dio: f
     capex = revenue * capex_pct
     accounts_receivable = revenue * dso / 365
     inventory = revenue * dio / 365
+    prepaids = revenue * prepaids_pct_revenue
     accounts_payable = revenue * dpo / 365
-    nwc = accounts_receivable + inventory - accounts_payable
+    accrued_liabilities = revenue * accrued_liabilities_pct_revenue
+    nwc = accounts_receivable + inventory + prepaids - accounts_payable - accrued_liabilities
     starting_ar = base_revenue * dso / 365
     starting_inventory = base_revenue * dio / 365
+    starting_prepaids = base_revenue * prepaids_pct_revenue
     starting_ap = base_revenue * dpo / 365
-    starting_nwc = starting_ar + starting_inventory - starting_ap
+    starting_accrued_liabilities = base_revenue * accrued_liabilities_pct_revenue
+    starting_nwc = (
+        starting_ar + starting_inventory + starting_prepaids
+        - starting_ap - starting_accrued_liabilities
+    )
     delta_nwc = np.diff(np.r_[starting_nwc, nwc])
     ppe = np.empty(6)
     cash = np.empty(6)
@@ -65,8 +74,7 @@ def _forecast_case(base_revenue: float, ebitda_margin: float, dso: float, dio: f
         starting_ppe = base_revenue * 0.30
         starting_cash = 0.0
         starting_equity = (
-            starting_ar + starting_inventory + starting_ppe - debt_start - starting_ap
-            - other_operating_liabilities
+            starting_nwc + starting_ppe - debt_start - other_operating_liabilities
         )
         other_assets = 0.0
     if stage1 is not None:
@@ -103,7 +111,8 @@ def _forecast_case(base_revenue: float, ebitda_margin: float, dso: float, dio: f
         "Year": years, "Revenue": revenue, "EBITDA": ebitda, "DA": da, "EBIT": ebit,
         "Interest": interest, "Tax": ufcf_tax, "CashTaxes": taxes, "NetIncome": net_income,
         "NOPAT": ebit - ufcf_tax, "Capex": capex, "AccountsReceivable": accounts_receivable,
-        "Inventory": inventory, "AccountsPayable": accounts_payable,
+        "Inventory": inventory, "Prepaids": prepaids, "AccountsPayable": accounts_payable,
+        "AccruedLiabilities": accrued_liabilities,
         "OtherOperatingLiabilities": other_operating_liabilities,
         "NWC": nwc, "DeltaNWC": delta_nwc, "CFO": cfo, "CFI": cfi, "CFF": cff,
         "DebtRepayment": principal_repayments,
@@ -255,14 +264,20 @@ def run_stage2(stage1: dict, peers: pd.DataFrame, quote_row: pd.Series,
 
     base_revenue = float(target["Revenue"])
     dso, dio, dpo = stage1["dso"], stage1["dio"], stage1["dpo"]
+    latest_nwc = stage1["quarterly_nwc"].iloc[-1]
+    prepaids_pct_revenue = float(latest_nwc["Prepaids"]) / base_revenue
+    accrued_liabilities_pct_revenue = float(latest_nwc["AccruedLiabilities"]) / base_revenue
     base_margin = float(stage1["qoe_ebitda"] / base_revenue)
     cases = {
         "Base": _forecast_case(base_revenue, base_margin, dso, dio, dpo, 0.035,
-                               tax_rate, 0.032, target_debt, sofr, 0.0020, stage1),
+                               tax_rate, 0.032, target_debt, sofr, 0.0020, stage1,
+                               prepaids_pct_revenue, accrued_liabilities_pct_revenue),
         "Upside": _forecast_case(base_revenue, base_margin, dso, dio, dpo, 0.055,
-                                 tax_rate, 0.030, target_debt, sofr, 0.0045, stage1),
+                                 tax_rate, 0.030, target_debt, sofr, 0.0045, stage1,
+                                 prepaids_pct_revenue, accrued_liabilities_pct_revenue),
         "Downside": _forecast_case(base_revenue, base_margin, dso, dio, dpo, 0.010,
-                                   tax_rate, 0.035, target_debt, sofr, -0.0010, stage1),
+                                   tax_rate, 0.035, target_debt, sofr, -0.0010, stage1,
+                                   prepaids_pct_revenue, accrued_liabilities_pct_revenue),
     }
     if "MarketCap" not in peer_rows:
         peer_rows["MarketCap"] = peer_rows["DilutedShares"] * np.array(
@@ -297,7 +312,9 @@ def run_stage2(stage1: dict, peers: pd.DataFrame, quote_row: pd.Series,
         zip(growth_draw, margin_draw, wacc_draw, multiple_draw)
     ):
         forecast = _forecast_case(base_revenue, margin, dso, dio, dpo, growth,
-                                  tax_rate, 0.032, target_debt, sofr, 0.0020, stage1).iloc[:5]
+                                  tax_rate, 0.032, target_debt, sofr, 0.0020, stage1,
+                                  prepaids_pct_revenue,
+                                  accrued_liabilities_pct_revenue).iloc[:5]
         discount_factors = (1 + draw_wacc) ** -np.arange(1, 6)
         pv = float(np.sum(forecast["UFCF"].to_numpy() * discount_factors))
         terminal = float(forecast["EBITDA"].iloc[-1] * multiple * discount_factors[-1])

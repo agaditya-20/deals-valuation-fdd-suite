@@ -125,10 +125,10 @@ def generate_charts(stage1: dict, valuation: dict, lbo: dict, stage3: dict) -> l
         if i == 4:
             text = f"${lo:,.2f}"
         elif i in (0, 1):
-            text = f"${lo:,.2f} – ${hi:,.2f}"
+            text = f"${lo:,.2f}–${hi:,.2f}"
         else:
-            text = f"${lo:,.0f} – ${hi:,.0f}"
-        axs[0].text(hi+3,i,text,ha="left",va="center",color=PALETTE["navy"],fontsize=8,fontweight="bold")
+            text = f"${lo:,.0f}–${hi:,.0f}"
+        axs[0].text(hi+3,i,text,ha="left",va="center",color=PALETTE["navy"],fontsize=8,fontweight="bold",parse_math=False)
     axs[0].set_xlabel("Implied Share Price ($/share)")
     axs[0].set_title("Valuation Football Field")
     axs[0].set_xlim(left=0, right=max(high)+55)
@@ -255,7 +255,13 @@ def generate_charts(stage1: dict, valuation: dict, lbo: dict, stage3: dict) -> l
         bottom=waterfall_bottoms,
         color=waterfall_colors,
     )
+    axs[2].text(
+        0, total + total * 0.012, f"${total:,.0f}", ha="center", va="bottom",
+        fontsize=8, color=PALETTE["navy"], fontweight="bold",
+    )
     for index, (bottom, height) in enumerate(zip(waterfall_bottoms, waterfall_heights)):
+        if index == 0:
+            continue
         if height > total * 0.055:
             label_y = bottom + height / 2
             vertical = "center"

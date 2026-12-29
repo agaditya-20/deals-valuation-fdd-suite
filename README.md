@@ -8,7 +8,7 @@
 
 ## Executive Summary
 
-An independent, reproducible buy-side FDD, intrinsic valuation and private-equity exit suite for Lear Corporation (NYSE: LEA). Version 2.1 links SEC-reported financials to editable QoE and NWC assumptions, accounting forensics, a live six-year 3-statement forecast and WACC build, dual-method DCF, Monte Carlo and sensitivity analysis, seven US GAAP peers, a CFADS-based four-tranche LBO, three exit paths, dividend recap/SBO feasibility and a true European LP/GP/management waterfall.
+An independent, reproducible buy-side FDD, intrinsic valuation and private-equity exit suite for Lear Corporation (NYSE: LEA). Version 2.2 links SEC-reported financials to editable QoE and NWC assumptions, accounting forensics, a balanced six-year 3-statement forecast and WACC build, dual-method DCF, Monte Carlo and sensitivity analysis, seven US GAAP peers, a CFADS-based four-tranche LBO, three exit paths, dividend recap/SBO feasibility and a true European LP/GP/management waterfall.
 
 ## Deal Headline
 
@@ -18,14 +18,16 @@ An independent, reproducible buy-side FDD, intrinsic valuation and private-equit
 | QoE-Adjusted EBITDA | $1,567.0M |
 | 8-Quarter LTM NWC Peg | $1,113.3M |
 | FDD Adjusted Net Debt | $3,614.8M |
-| DCF PGM Intrinsic Value | $145.51/share |
-| DCF Exit-Multiple Intrinsic Value | $134.87/share |
+| DCF PGM Intrinsic Value | $183.63/share |
+| DCF Exit-Multiple Intrinsic Value | $161.38/share |
 | 7-Peer SEC EV/EBITDA Median | 7.28x |
 | FDD-Net-Debt EV/EBITDA Comps | $96.43–$186.32/share (median $145.27) |
 | Standard-Net-Debt EV/EBITDA Comps | $117.78–$207.66/share (median $166.62) |
-| LBO Ability-to-Pay at 20% Gross IRR | $121.87/share (6.48x entry) |
+| LBO Ability-to-Pay at 20% Gross IRR | $127.16/share (6.66x entry) |
 | Dynamic WACC | 8.38% (5.02% Rf; 1.12x levered beta; 10.62% Ke; 6.27% Kd) |
-| Year-5 Base LBO Gross IRR / Gross MOIC | 19.7% / 2.45x |
+| Year-1 Base UFCF | $633.2M |
+| Year-1 Base Balance-Sheet Check | $0.00M |
+| Year-5 Base LBO Gross IRR / Gross MOIC | 21.9% / 2.70x |
 | Recommended Exit Path | Strategic Trade Sale |
 
 The FDD net-debt bridge uses the SEC XBRL accumulated benefit obligation as the pension input. This yields $3,614.8M from the stated debt, lease, pension, trapped-cash and cash components.
@@ -34,7 +36,7 @@ Cash-free/debt-free entry uses include the negative NWC true-up and advisory/fin
 
 The European waterfall allocates capital, preferred return, GP catch-up, residual carry, management rollover and MIP from actual exit proceeds; the model checks full conservation. LP net IRR is calculated from those distributions and IPO lockup cash-flow dates, not a blanket haircut. The recalculated seven-tab workbook contains 716 formulas: Executive Summary 6, SEC Financials & Peers 72, Stage 1 15, Stage 2 DCF 202, Stage 2 LBO 213, Stage 3 Exit & Waterfall 208, and Source Directory 0.
 
-The Streamlit deal room has a persistent four-expander sidebar control hub with a reset action. QoE, NWC method/collar, WACC, terminal assumptions, financing, exit, recap and waterfall assumptions update the live views. The football field marks LBO ability-to-pay with a diamond; the static deliverables add LBO sensitivity, NWC and forensics charts, with exit-date/recap context on the waterfall. Version 2.1 aligns recalculated Excel forecast and debt-schedule results with Python, fixes circular waterfall links, and adds interactive IPO-fee and exit-selection controls.
+The Streamlit deal room has a persistent four-expander sidebar control hub with a reset action. QoE, NWC method/collar, WACC, terminal assumptions, financing, exit, recap and waterfall assumptions update the live views. The football field marks LBO ability-to-pay with a diamond; the static deliverables add LBO sensitivity, NWC and forensics charts, with exit-date/recap context on the waterfall. Version 2.2 aligns the forecast with FY2025 Operating NWC (including Prepaids and Accrued Liabilities), eliminates the Year-1 BS check, syncs staggered IPO XIRRs between Excel and Python, and corrects dollar labels; it preserves the v2.1 recalculated debt schedule, circular-waterfall fix and interactive IPO-fee/exit controls.
 
 ## Figures
 

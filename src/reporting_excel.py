@@ -363,12 +363,10 @@ def build_excel(stage1, valuation, lbo, stage3, annual, quarterly, peers) -> str
         dcf_ws.cell(5, column, heading)
     base_revenue_ref = sec_annual_ref("Revenue")
     opening_equity = (
-        f"({base_revenue_ref}*'Deal_Control_&_Exec_Summary'!$B$26/365"
-        f"+{base_revenue_ref}*'Deal_Control_&_Exec_Summary'!$B$27/365"
-        f"+{base_revenue_ref}*30%-'Deal_Control_&_Exec_Summary'!$B$30"
-        f"-{base_revenue_ref}*'Deal_Control_&_Exec_Summary'!$B$28/365"
-        f"-MAX({base_revenue_ref}*14%-{base_revenue_ref}*"
-        "'Deal_Control_&_Exec_Summary'!$B$28/365,0))"
+        f"({sec_quarter_ref('OperatingNWC', 23)}+{base_revenue_ref}*30%"
+        f"-'Deal_Control_&_Exec_Summary'!$B$30-MAX({base_revenue_ref}*14%-"
+        f"{base_revenue_ref}*'Deal_Control_&_Exec_Summary'!$B$28/365-"
+        f"{sec_annual_ref('AccruedLiabilities')},0))"
     )
     for row_number in range(6, 12):
         year = row_number - 5
@@ -408,11 +406,15 @@ def build_excel(stage1, valuation, lbo, stage3, annual, quarterly, peers) -> str
         _formula(
             dcf_ws.cell(row_number, 20),
             f"=MAX({base_revenue_ref}*14%-{base_revenue_ref}*"
-            "'Deal_Control_&_Exec_Summary'!$B$28/365,0)",
+            f"'Deal_Control_&_Exec_Summary'!$B$28/365-"
+            f"{sec_annual_ref('AccruedLiabilities')},0)",
             "$#,##0.0",
         )
         _formula(dcf_ws.cell(row_number, 21),
-                 f"=Q{row_number}+R{row_number}-S{row_number}", "$#,##0.0")
+                 f"=Q{row_number}+R{row_number}+B{row_number}*"
+                 f"{sec_annual_ref('Prepaids')}/{base_revenue_ref}-S{row_number}-"
+                 f"B{row_number}*{sec_annual_ref('AccruedLiabilities')}/{base_revenue_ref}",
+                 "$#,##0.0")
         prior_nwc = (
             sec_quarter_ref("OperatingNWC", 23)
             if row_number == 6 else f"U{previous_row}"
@@ -438,9 +440,13 @@ def build_excel(stage1, valuation, lbo, stage3, annual, quarterly, peers) -> str
         _formula(dcf_ws.cell(row_number, 29),
                  f"={prior_ppe}+E{row_number}-L{row_number}", "$#,##0.0")
         _formula(dcf_ws.cell(row_number, 7),
-                 f"=AA{row_number}+Q{row_number}+R{row_number}+AC{row_number}", "$#,##0.0")
+                 f"=AA{row_number}+Q{row_number}+R{row_number}+B{row_number}*"
+                 f"{sec_annual_ref('Prepaids')}/{base_revenue_ref}+AC{row_number}",
+                 "$#,##0.0")
         _formula(dcf_ws.cell(row_number, 8),
-                 f"=AB{row_number}+S{row_number}+T{row_number}", "$#,##0.0")
+                 f"=AB{row_number}+S{row_number}+B{row_number}*"
+                 f"{sec_annual_ref('AccruedLiabilities')}/{base_revenue_ref}+T{row_number}",
+                 "$#,##0.0")
         _formula(dcf_ws.cell(row_number, 9),
                  f"={opening_equity}+SUM(P$6:P{row_number})", "$#,##0.0")
         _formula(dcf_ws.cell(row_number, 10),
@@ -713,6 +719,13 @@ def build_excel(stage1, valuation, lbo, stage3, annual, quarterly, peers) -> str
             f"CHOOSE({{1,2}},{date_start},{exit_date_formula})),0)"
         )
         if row_number == 8:
+            gross_irr_formula = (
+                f"=IFERROR(XIRR(CHOOSE({{1,2,3,4}},-'Stage2_Comps_&_PE_LBO'!C14,"
+                f"F8*40%,F8*30%,F8*30%),"
+                f"CHOOSE({{1,2,3,4}},{date_start},{exit_date_formula},"
+                f"{exit_date_formula}+180,{exit_date_formula}+365)),0)"
+            )
+            _formula(exit_ws.cell(row_number, 2), gross_irr_formula, "0.0%")
             net_irr_formula = (
                 f"=IFERROR(XIRR(CHOOSE({{1,2,3,4}},-G8,W8*40%,W8*30%,W8*30%),"
                 f"CHOOSE({{1,2,3,4}},{date_start},{exit_date_formula},"

@@ -287,9 +287,9 @@ def run_stage1(
         "nwc_seasonality_pct_peg": _safe_ratio(
             float(quarterly["OperatingNWC"].max() - quarterly["OperatingNWC"].min()), nwc_peg, 0.0
         ),
-        "dso": _safe_ratio(365 * _column(quarterly, "AR").tail(4).mean(), ltm_revenue, 0.0),
-        "dio": _safe_ratio(365 * _column(quarterly, "Inventory").tail(4).mean(), ltm_revenue, 0.0),
-        "dpo": _safe_ratio(365 * _column(quarterly, "AP").tail(4).mean(), ltm_revenue, 0.0),
+        "dso": _safe_ratio(365 * _number(quarterly.iloc[-1].get("AR")), ltm_revenue, 0.0),
+        "dio": _safe_ratio(365 * _number(quarterly.iloc[-1].get("Inventory")), ltm_revenue, 0.0),
+        "dpo": _safe_ratio(365 * _number(quarterly.iloc[-1].get("AP")), ltm_revenue, 0.0),
         "cash": cash,
         "trapped_cash": trapped_cash,
         "face_debt": face_debt,
