@@ -6,6 +6,7 @@ import re
 import numpy as np
 import pandas as pd
 from openpyxl import load_workbook
+from openpyxl.utils import get_column_letter
 
 from main import main
 from src.stage2_lbo import run_lbo
@@ -135,6 +136,12 @@ def test_streamlit_app_smoke():
 
 def test_streamlit_no_deprecated_width_api():
     assert "use_container_width" not in Path("app.py").read_text(encoding="utf-8")
+    app_text = Path("app.py").read_text(encoding="utf-8")
+    assert 'st.slider(\n        "IPO Underwriting Fee"' in app_text
+    assert 'format="%.1f%%"' in app_text
+    assert 'key="waterfall_exit_path"' in app_text
+    assert 'key="waterfall_hold_year"' in app_text
+    assert '"NetLPDistributions": "${:,.1f}M"' in app_text
 
 
 def test_real_sec_data_and_peer_multiples():
@@ -198,12 +205,35 @@ def test_workbook_cross_sheet_links_and_live_valuation_formulas():
     assert dcf["C51"].value == "=SUM(K6:K10)+C47*C45"
     assert dcf["C54"].value == "=SUM(K6:K10)+C48*C45"
     assert dcf["C49"].value == "='Stage1_QoE_NWC_&_Forensics'!C15"
-    assert dcf["C50"].value == "='SEC_Primary_Financials_&_Peers'!L11"
+    diluted_shares_column = next(
+        get_column_letter(column)
+        for column in range(1, sec.max_column + 1)
+        if sec.cell(5, column).value == "DilutedShares"
+    )
+    assert dcf["C50"].value == f"='SEC_Primary_Financials_&_Peers'!{diluted_shares_column}11"
+    operating_nwc_column = next(
+        get_column_letter(column)
+        for column in range(1, sec.max_column + 1)
+        if sec.cell(15, column).value == "OperatingNWC"
+    )
+    assert dcf["V6"].value == f"=U6-'SEC_Primary_Financials_&_Peers'!{operating_nwc_column}23"
+    control = wb["Deal_Control_&_Exec_Summary"]
+    assert abs(control["B24"].value - RESULT["stage1"]["effective_tax_rate"]) < 1e-10
+    expected_da_rate = (
+        RESULT["stage1"]["reported_ebitda"] - RESULT["stage1"]["reported_ebit"]
+    ) / float(RESULT["valuation"]["peer_comps"].loc[
+        RESULT["valuation"]["peer_comps"]["Ticker"] == "LEA", "Revenue"
+    ].iloc[0])
+    assert abs(control["B29"].value - expected_da_rate) < 1e-10
+    assert control["B38"].value == 0.24
     assert dcf["C60"].value == "=(C58-C49)/C50"
     stage1_sheet=wb["Stage1_QoE_NWC_&_Forensics"]
     assert "B$19" in stage1_sheet["C13"].value
     assert "MEDIAN" in stage1_sheet["C13"].value
     assert dcf["B6"].value.startswith("='SEC_Primary_Financials_&_Peers'!")
+    assert dcf["C7"].value == (
+        "=B7*('Deal_Control_&_Exec_Summary'!$B$23+0.2%*(A7-1))"
+    )
     assert dcf["P6"].value == "=M6-N6-O6"
     assert dcf["W6"].value == "=P6+L6-V6"
     assert dcf["J6"].value == "=G6-(H6+I6)"
@@ -216,6 +246,16 @@ def test_workbook_cross_sheet_links_and_live_valuation_formulas():
     assert stage3["C25"].value == "=C21*4.5"
     assert stage3["C38"].value == "=R6"
     assert stage3["C41"].value == "=U6"
+    assert stage3["J6"].value == "=MAX(F6-I6,0)"
+    assert all(stage3[f"J{row}"].value == f"=MAX(F{row}-I{row},0)" for row in (7, 8))
+    assert all(stage3[f"J{row}"].value == f"=MAX(E{row}-I{row},0)" for row in range(14, 18))
+    assert stage3["C27"].value == (
+        "='Stage2_Comps_&_PE_LBO'!T25+C26+"
+        "C26*('Deal_Control_&_Exec_Summary'!B9+3.75%)*2"
+    )
+    assert dcf["F45"].value == "='Deal_Control_&_Exec_Summary'!B34+1.25%"
+    impairment_formula = stage1_sheet["B8"].value
+    assert impairment_formula.startswith("=(MAX(") and "))*'Deal_Control_&_Exec_Summary'!$B$16" in impairment_formula
     stage2_lbo=wb["Stage2_Comps_&_PE_LBO"]
     assert stage2_lbo["C5"].value == "=C8+C11+C12+C13"
     assert stage2_lbo["C10"].value == "=C9"
@@ -223,7 +263,12 @@ def test_workbook_cross_sheet_links_and_live_valuation_formulas():
     assert stage2_lbo["A32"].value == "NWC True-Up Credit"
     assert stage2_lbo["C33"].value == "=-(C11+C12)"
     assert stage2_lbo["C34"].value == "=SUM(C29:C33)-(C18-C14)"
-    assert stage2_lbo["W21"].value == "=B21-V21-C21-U21"
+    assert stage2_lbo["W21"].value == "=B21-V21-C21-U21-H21-AA21"
+    assert stage2_lbo["X21"].value == "=G21*0%"
+    assert "MAX($C$6*25%-D21,0)" in stage2_lbo["Y21"].value
+    assert "G21*10%" in stage2_lbo["H21"].value
+    assert stage2_lbo["AA20"].value == "RCF Commitment Fee"
+    assert stage2_lbo["V21"].value.endswith("-AA21,0)*'Deal_Control_&_Exec_Summary'!$B$38")
     assert stage2_lbo["Y20"].value == "RCF Draw"
     assert stage2_lbo["Y21"].value.startswith("=MIN(MAX(")
     assert stage2_lbo["Z20"].value == "TLA Sweep"

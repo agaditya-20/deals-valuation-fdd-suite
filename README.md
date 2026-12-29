@@ -8,7 +8,7 @@
 
 ## Executive Summary
 
-An independent, reproducible buy-side FDD, intrinsic valuation and private-equity exit suite for Lear Corporation (NYSE: LEA). Version 2.0 links SEC-reported financials to editable QoE and NWC assumptions, accounting forensics, a live six-year 3-statement forecast and WACC build, dual-method DCF, Monte Carlo and sensitivity analysis, seven US GAAP peers, a CFADS-based four-tranche LBO, three exit paths, dividend recap/SBO feasibility and a true European LP/GP/management waterfall.
+An independent, reproducible buy-side FDD, intrinsic valuation and private-equity exit suite for Lear Corporation (NYSE: LEA). Version 2.1 links SEC-reported financials to editable QoE and NWC assumptions, accounting forensics, a live six-year 3-statement forecast and WACC build, dual-method DCF, Monte Carlo and sensitivity analysis, seven US GAAP peers, a CFADS-based four-tranche LBO, three exit paths, dividend recap/SBO feasibility and a true European LP/GP/management waterfall.
 
 ## Deal Headline
 
@@ -32,9 +32,9 @@ The FDD net-debt bridge uses the SEC XBRL accumulated benefit obligation as the 
 
 Cash-free/debt-free entry uses include the negative NWC true-up and advisory/financing fees; initial debt is $7,443.0M and sponsor equity is $2,962.2M. The exact Year-5 equity bridge is EBITDA Growth +$3,707.2M, Multiple Expansion $0.0M, Deleveraging & Cash +$822.8M, NWC True-Up Credit +$118.8M, and Transaction Fees -$338.9M.
 
-The European waterfall allocates capital, preferred return, GP catch-up, residual carry, management rollover and MIP from actual exit proceeds; the model checks full conservation. LP net IRR is calculated from those distributions and IPO lockup cash-flow dates, not a blanket haircut. The regenerated seven-tab workbook contains 710 formulas: Executive Summary 6, SEC Financials & Peers 72, Stage 1 15, Stage 2 DCF 202, Stage 2 LBO 207, Stage 3 Exit & Waterfall 208, and Source Directory 0.
+The European waterfall allocates capital, preferred return, GP catch-up, residual carry, management rollover and MIP from actual exit proceeds; the model checks full conservation. LP net IRR is calculated from those distributions and IPO lockup cash-flow dates, not a blanket haircut. The recalculated seven-tab workbook contains 716 formulas: Executive Summary 6, SEC Financials & Peers 72, Stage 1 15, Stage 2 DCF 202, Stage 2 LBO 213, Stage 3 Exit & Waterfall 208, and Source Directory 0.
 
-The Streamlit deal room has a persistent four-expander sidebar control hub with a reset action. QoE, NWC method/collar, WACC, terminal assumptions, financing, exit, recap and waterfall assumptions update the live views. The football field marks LBO ability-to-pay with a diamond; the static deliverables add LBO sensitivity, NWC and forensics charts, with exit-date/recap context on the waterfall.
+The Streamlit deal room has a persistent four-expander sidebar control hub with a reset action. QoE, NWC method/collar, WACC, terminal assumptions, financing, exit, recap and waterfall assumptions update the live views. The football field marks LBO ability-to-pay with a diamond; the static deliverables add LBO sensitivity, NWC and forensics charts, with exit-date/recap context on the waterfall. Version 2.1 aligns recalculated Excel forecast and debt-schedule results with Python, fixes circular waterfall links, and adds interactive IPO-fee and exit-selection controls.
 
 ## Figures
 

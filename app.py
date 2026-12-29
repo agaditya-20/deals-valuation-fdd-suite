@@ -135,11 +135,16 @@ defaults = {
     "exit_multiple_lbo": 6.5,
     "leverage_turns": 4.75,
     "sofr_pct": baseline_valuation["sofr"] * 100,
+    "advisory_fee_pct": 1.5,
+    "financing_fee_pct": 2.5,
     "strategic_premium": 1.0,
     "ipo_discount_pct": 10.0,
+    "ipo_spread_pct": 6.0,
     "carry_pct": 20.0,
     "preferred_pct": 8.0,
     "recap_enabled": False,
+    "waterfall_exit_path": "Strategic Trade Sale",
+    "waterfall_hold_year": 5,
 }
 st.sidebar.title("Unified Deal Controls")
 st.sidebar.button("Reset all controls", on_click=_reset_controls, args=(defaults,))
@@ -191,6 +196,14 @@ with st.sidebar.expander("3 · LBO & Financing", expanded=False):
         "Leverage Turns", 3.0, 7.0, step=0.25, format="%.2fx", key="leverage_turns",
     )
     sofr_pct = st.slider("SOFR", 2.0, 7.0, step=0.25, format="%.2f%%", key="sofr_pct")
+    advisory_fee_pct = st.slider(
+        "Buy-Side Advisory Fee", 0.5, 3.0, step=0.1, format="%.2f%%",
+        key="advisory_fee_pct",
+    )
+    financing_fee_pct = st.slider(
+        "Debt Financing Fee", 1.0, 4.0, step=0.1, format="%.2f%%",
+        key="financing_fee_pct",
+    )
 
 with st.sidebar.expander("4 · Exit, Recap & Waterfall", expanded=False):
     premium = st.slider(
@@ -200,11 +213,23 @@ with st.sidebar.expander("4 · Exit, Recap & Waterfall", expanded=False):
     ipo_discount_pct = st.slider(
         "IPO Discount", 0.0, 20.0, step=1.0, format="%.1f%%", key="ipo_discount_pct",
     )
+    ipo_spread_pct = st.slider(
+        "IPO Underwriting Fee", 2.0, 10.0, step=0.5, format="%.1f%%",
+        key="ipo_spread_pct",
+    )
     carry_pct = st.slider("GP Carry", 10.0, 30.0, step=1.0, format="%.1f%%", key="carry_pct")
     preferred_pct = st.slider(
         "Preferred Return", 6.0, 12.0, step=0.5, format="%.1f%%", key="preferred_pct",
     )
     recap_enabled = st.checkbox("Enable Year-3 dividend recap", key="recap_enabled")
+    waterfall_exit_path = st.selectbox(
+        "Waterfall Exit Path",
+        ["Strategic Trade Sale", "Secondary Buyout", "Dual-Track IPO"],
+        key="waterfall_exit_path",
+    )
+    waterfall_hold_year = st.selectbox(
+        "Waterfall Hold Year", [3, 4, 5, 6], key="waterfall_hold_year",
+    )
 
 stage1 = run_stage1(
     sec["annual"], sec["quarterly"],
@@ -225,11 +250,14 @@ dcf_live = revalue_dcf(
 )
 lbo = run_lbo(
     stage1, valuation, entry_multiple, leverage, exit_multiple_lbo, sofr_pct / 100,
+    advisory_fee_rate=advisory_fee_pct / 100,
+    financing_fee_rate=financing_fee_pct / 100,
 )
 stage3 = run_stage3(
     lbo,
     strategic_premium=premium,
     ipo_discount=ipo_discount_pct / 100,
+    ipo_spread=ipo_spread_pct / 100,
     carry=carry_pct / 100,
     pref=preferred_pct / 100,
     recap_enabled=recap_enabled,
@@ -383,24 +411,43 @@ with tab4:
         "Sponsor Equity ($M)": "${:,.1f}", "Projected Exit EBITDA ($M)": "${:,.1f}",
         "Gross IRR": "{:.1%}", "Gross MOIC": "{:.2f}x",
     }), width="stretch")
-    waterfall = stage3["waterfall"]
+    selected_scenario = stage3["exit_scenarios"][waterfall_exit_path][waterfall_hold_year]
+    waterfall = selected_scenario["Waterfall"]
     waterfall_chart = go.Figure(go.Waterfall(
-        measure=["absolute", "relative", "relative", "relative", "relative", "total"],
+        measure=["absolute"] + ["relative"] * 5 + ["total"],
         x=["Exit Equity", "LP Return of Capital", "LP Preferred", "LP Residual",
-           "GP Carry", "Management Rollover & MIP"],
+           "GP Carry", "Management Rollover & MIP", "Unallocated ($0)"],
         y=[
             waterfall["Total_Distributable_Exit_Equity"],
             -waterfall["LP_Return_Capital"], -waterfall["LP_Preferred"],
             -waterfall["LP_Residual"], -waterfall["GP_Carry"],
-            -waterfall["Management_Rollover_and_MIP"],
+            -waterfall["Management_Rollover_and_MIP"], 0,
         ],
+        text=[
+            _money(waterfall["Total_Distributable_Exit_Equity"]),
+            *[_money(-amount) for amount in (
+                waterfall["LP_Return_Capital"], waterfall["LP_Preferred"],
+                waterfall["LP_Residual"], waterfall["GP_Carry"],
+                waterfall["Management_Rollover_and_MIP"],
+            )],
+            "$0.0M",
+        ],
+        textposition="outside",
         increasing={"marker": {"color": "#2F75B5"}},
         decreasing={"marker": {"color": "#A855F7"}},
         totals={"marker": {"color": "#22C55E"}},
     ))
     waterfall_chart.update_layout(
-        title="True European LP / GP / Management Distribution Waterfall",
+        title=(
+            f"Distribution Waterfall — Year-{waterfall_hold_year} "
+            f"{waterfall_exit_path} "
+            f"({_money(waterfall['Total_Distributable_Exit_Equity'])})"
+        ),
         yaxis_title="Exit Equity / Remaining Proceeds ($M)", height=400,
     )
     st.plotly_chart(waterfall_chart, width="stretch")
-    st.dataframe(pd.DataFrame(stage3["timing"]), width="stretch")
+    st.dataframe(pd.DataFrame(stage3["timing"]).style.format({
+        "GrossIRR": "{:.1%}", "NetLPIRR": "{:.1%}",
+        "MOIC": "{:.2f}x", "NetLPMOIC": "{:.2f}x",
+        "NetLPDistributions": "${:,.1f}M",
+    }), width="stretch")

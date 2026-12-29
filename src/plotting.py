@@ -35,7 +35,10 @@ def generate_charts(stage1: dict, valuation: dict, lbo: dict, stage3: dict) -> l
         start=cumulative if a>=0 else cumulative+a
         axs[0].bar(labels[i+1],abs(a),bottom=start,color=PALETTE["emerald"] if a>=0 else PALETTE["red"])
         adjustment_label = f"+${a:,.0f}M" if a >= 0 else f"-${abs(a):,.0f}M"
-        if 0 < a < 35:
+        if abs(a) < 1e-8:
+            axs[0].text(i+1, 8, "$0M", ha="center", va="bottom",
+                        fontsize=8, color=PALETTE["gray"])
+        elif 0 < a < 35:
             axs[0].text(i+1, start + abs(a) + 18, adjustment_label, ha="center",
                         va="bottom", fontsize=9, color=PALETTE["navy"], fontweight="bold")
         else:
@@ -48,6 +51,7 @@ def generate_charts(stage1: dict, valuation: dict, lbo: dict, stage3: dict) -> l
     axs[0].set_ylabel("EBITDA ($M)")
     axs[0].set_title("True QoE EBITDA Waterfall")
     axs[0].tick_params(axis="x",rotation=25)
+    axs[0].set_ylim(top=max(stage1["reported_ebitda"], stage1["qoe_ebitda"]) * 1.12)
     q=stage1["quarterly_nwc"]
     x=np.arange(len(q))
     axs[1].bar(x,q["OperatingNWC"],color=PALETTE["blue"])
@@ -144,6 +148,15 @@ def generate_charts(stage1: dict, valuation: dict, lbo: dict, stage3: dict) -> l
         sensitivity.to_numpy(dtype=float) * 100, cmap="RdYlGn", aspect="auto",
         origin="lower",
     )
+    for row_index in range(sensitivity.shape[0]):
+        for column_index in range(sensitivity.shape[1]):
+            value = float(sensitivity.iloc[row_index, column_index])
+            red, green, blue, _ = heatmap.cmap(heatmap.norm(value * 100))
+            luminance = 0.2126 * red + 0.7152 * green + 0.0722 * blue
+            axs[2].text(
+                column_index, row_index, f"{value:.1%}", ha="center", va="center",
+                color="#12324A" if luminance > 0.55 else "white", fontsize=8,
+            )
     axs[2].set_xticks(
         np.arange(len(sensitivity.columns)),
         [f"{value:.1f}x" for value in sensitivity.columns],
@@ -209,38 +222,55 @@ def generate_charts(stage1: dict, valuation: dict, lbo: dict, stage3: dict) -> l
     axs[1].set_xlabel("Hold Year"); axs[1].set_ylabel("IRR (%)")
     axs[1].set_title("Optimal Exit Timing"); axs[1].legend()
     wf=stage3["waterfall"]
-    dist_names=[
-        "Total Exit Proceeds", "LP Return of Capital", "LP Preferred",
-        "LP Residual", "GP Carry", "Management Rollover & MIP", "Unallocated",
-    ]
-    dist_vals=[
-        wf["Total_Distributable_Exit_Equity"], -wf["LP_Return_Capital"],
-        -wf["LP_Preferred"], -wf["LP_Residual"], -wf["GP_Carry"],
-        -wf["Management_Rollover_and_MIP"], wf["Difference"],
-    ]
-    axs[2].bar(
-        np.arange(len(dist_names)), [abs(value) for value in dist_vals],
-        bottom=[
-            0 if index == 0 else sum(dist_vals[:index])
-            if value < 0 else sum(dist_vals[:index])
-            for index, value in enumerate(dist_vals)
-        ],
-        color=[
-            PALETTE["navy"], PALETTE["blue"], PALETTE["sky"], PALETTE["teal"],
-            PALETTE["purple"], PALETTE["amber"], PALETTE["emerald"],
-        ],
-    )
-    for index, value in enumerate(dist_vals):
-        end = sum(dist_vals[:index + 1])
-        axs[2].text(
-            index, max(end, 0) + max(wf["Total"], 1) * 0.015,
-            f"${abs(value):,.0f}", ha="center", va="bottom", fontsize=8,
-        )
-    axs[2].set_xticks(np.arange(len(dist_names)), dist_names, rotation=25, ha="right")
-    axs[2].set_ylabel("Distributable Proceeds ($M)")
     recap_context = "with dividend recap" if stage3["recap"]["Enabled"] else "without dividend recap"
     exit_path = "Strategic Trade Sale"
     exit_date = stage3["exits"][exit_path]["ExitDate"]
+    total = float(wf["Total_Distributable_Exit_Equity"])
+    allocations = [
+        ("LP Return of Capital", float(wf["LP_Return_Capital"])),
+        ("LP Preferred", float(wf["LP_Preferred"])),
+        ("LP Residual", float(wf["LP_Residual"])),
+        ("GP Carry", float(wf["GP_Carry"])),
+        ("Management Rollover & MIP", float(wf["Management_Rollover_and_MIP"])),
+    ]
+    remaining = total
+    waterfall_bottoms = [0.0]
+    waterfall_heights = [total]
+    for _, amount in allocations:
+        amount = min(max(amount, 0.0), remaining)
+        waterfall_bottoms.append(remaining - amount)
+        waterfall_heights.append(amount)
+        remaining -= amount
+    waterfall_bottoms.append(0.0)
+    waterfall_heights.append(max(remaining, 0.0))
+    waterfall_colors = [
+        PALETTE["navy"], PALETTE["blue"], PALETTE["sky"], PALETTE["teal"],
+        PALETTE["purple"], PALETTE["amber"], PALETTE["emerald"],
+    ]
+    waterfall_names = ["Total Exit Proceeds"] + [name for name, _ in allocations] + ["Unallocated"]
+    axs[2].clear()
+    axs[2].bar(
+        np.arange(len(waterfall_names)),
+        waterfall_heights,
+        bottom=waterfall_bottoms,
+        color=waterfall_colors,
+    )
+    for index, (bottom, height) in enumerate(zip(waterfall_bottoms, waterfall_heights)):
+        if height > total * 0.055:
+            label_y = bottom + height / 2
+            vertical = "center"
+        else:
+            label_y = bottom + height + total * 0.012
+            vertical = "bottom"
+        axs[2].text(
+            index, label_y, f"${height:,.0f}", ha="center", va=vertical,
+            fontsize=8, color=PALETTE["navy"], fontweight="bold",
+        )
+    axs[2].set_xticks(
+        np.arange(len(waterfall_names)), waterfall_names, rotation=25, ha="right",
+    )
+    axs[2].set_ylabel("Distributable Proceeds ($M)")
+    axs[2].set_ylim(0, max(total, 1.0) * 1.14)
     axs[2].set_title(
         f"Year-5 {exit_path} · {exit_date} · {recap_context}\n"
         f"Conservation check: ${wf['Difference']:,.3f}M"

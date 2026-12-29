@@ -109,12 +109,15 @@ def build_excel(stage1, valuation, lbo, stage3, annual, quarterly, peers) -> str
         ("Forecast Revenue Growth", 0.035, "0.0%"),
         ("Forecast EBITDA Margin", valuation["cases"]["Base"]["EBITDA"].iloc[0]
          / valuation["cases"]["Base"]["Revenue"].iloc[0], "0.0%"),
-        ("Tax Rate", 0.24, "0.0%"),
+        ("Tax Rate", stage1["effective_tax_rate"], "0.0%"),
         ("Capex / Revenue", 0.032, "0.0%"),
         ("DSO (days)", stage1["dso"], "0.0"),
         ("DIO (days)", stage1["dio"], "0.0"),
         ("DPO (days)", stage1["dpo"], "0.0"),
-        ("D&A / Revenue", 0.030, "0.0%"),
+        ("D&A / Revenue",
+         (stage1["reported_ebitda"] - stage1["reported_ebit"])
+         / float(peers.loc[peers["Ticker"] == "LEA", "Revenue"].iloc[0]),
+         "0.0%"),
         ("Opening Debt ($M)", float(peers.loc[peers["Ticker"] == "LEA", "TotalDebt"].iloc[0]),
          "$#,##0.0"),
         ("Dividend Recap Enabled", int(stage3["recap"]["Enabled"]), "0"),
@@ -125,6 +128,7 @@ def build_excel(stage1, valuation, lbo, stage3, annual, quarterly, peers) -> str
         ("Equity Risk Premium", valuation["equity_risk_premium"], "0.00%"),
         ("Target Market Cap ($M)", float(peers.loc[peers["Ticker"] == "LEA", "MarketCap"].iloc[0]),
          "$#,##0.0"),
+        ("LBO Cash Tax Rate", 0.24, "0.0%"),
     ]
     for row_number, (label, value, number_format) in enumerate(assumptions, 4):
         control.cell(row_number, 1, label)
@@ -172,6 +176,10 @@ def build_excel(stage1, valuation, lbo, stage3, annual, quarterly, peers) -> str
     _section(sec_ws, "A13", "B. 8-Quarter Standalone Revenue & Operating NWC ($M)")
     quarter_headers = ["Quarter", "Revenue", "AR", "Inventory", "Prepaids", "AP",
                        "AccruedLiabilities", "OperatingNWC"]
+    quarter_column_by_name = {
+        heading: get_column_letter(column)
+        for column, heading in enumerate(quarter_headers, 1)
+    }
     for column, heading in enumerate(quarter_headers, 1):
         sec_ws.cell(15, column, heading)
     for row_number, record in enumerate(quarterly.to_dict("records"), 16):
@@ -242,8 +250,18 @@ def build_excel(stage1, valuation, lbo, stage3, annual, quarterly, peers) -> str
     column_by_name = {
         heading: get_column_letter(column) for column, heading in enumerate(annual.columns, 1)
     }
+
+    def sec_annual_ref(heading: str, row_number: int = 11) -> str:
+        return f"'SEC_Primary_Financials_&_Peers'!{column_by_name[heading]}{row_number}"
+
+    def sec_quarter_ref(heading: str, row_number: int) -> str:
+        return (
+            f"'SEC_Primary_Financials_&_Peers'!"
+            f"{quarter_column_by_name[heading]}{row_number}"
+        )
+
     _formula(stage1_ws["C6"],
-             "='SEC_Primary_Financials_&_Peers'!D11+'SEC_Primary_Financials_&_Peers'!E11",
+             f"={sec_annual_ref('EBIT')}+{sec_annual_ref('DA')}",
              "$#,##0.0")
     stage1_ws["A6"] = "Reported EBITDA"
     for row_number, (label, value) in enumerate(stage1["qoe_adjustments"].items(), 7):
@@ -263,7 +281,7 @@ def build_excel(stage1, valuation, lbo, stage3, annual, quarterly, peers) -> str
                 f"MAX('SEC_Primary_Financials_&_Peers'!{column}11,0)"
                 for column in impairment_columns
             ) or f"MAX('SEC_Primary_Financials_&_Peers'!{column_by_name.get('Impairment', 'A')}11,0)"
-            adjustment_formula = f"={impairment_refs}*'Deal_Control_&_Exec_Summary'!$B$16"
+            adjustment_formula = f"=({impairment_refs})*'Deal_Control_&_Exec_Summary'!$B$16"
         elif label == "Share-Based Compensation" and "SBC" in column_by_name:
             adjustment_formula = (
                 f"=MAX('SEC_Primary_Financials_&_Peers'!{column_by_name['SBC']}11,0)"
@@ -276,17 +294,19 @@ def build_excel(stage1, valuation, lbo, stage3, annual, quarterly, peers) -> str
         _formula(stage1_ws.cell(row_number, 2), adjustment_formula, "$#,##0.0")
         _formula(stage1_ws.cell(row_number, 3), f"=C{row_number-1}+B{row_number}", "$#,##0.0")
     stage1_ws["A13"] = "LTM Operating NWC Peg"
+    nwc_column = quarter_column_by_name["OperatingNWC"]
+    quarter_column = quarter_column_by_name["Quarter"]
     _formula(
         stage1_ws["C13"],
-        '=IF(\'Deal_Control_&_Exec_Summary\'!$B$19="mean",'
-        "AVERAGE('SEC_Primary_Financials_&_Peers'!H20:H23),"
-        'IF(\'Deal_Control_&_Exec_Summary\'!$B$19="median",'
-        "MEDIAN('SEC_Primary_Financials_&_Peers'!H20:H23),"
-        'IF(\'Deal_Control_&_Exec_Summary\'!$B$19="latest",'
-        "'SEC_Primary_Financials_&_Peers'!H23,"
-        'AVERAGEIF(\'SEC_Primary_Financials_&_Peers\'!A16:A23,'
-        '"*"&RIGHT(\'SEC_Primary_Financials_&_Peers\'!A23,1),'
-        '\'SEC_Primary_Financials_&_Peers\'!H16:H23))))',
+        f'=IF(\'Deal_Control_&_Exec_Summary\'!$B$19="mean",'
+        f"AVERAGE('SEC_Primary_Financials_&_Peers'!{nwc_column}20:{nwc_column}23),"
+        f'IF(\'Deal_Control_&_Exec_Summary\'!$B$19="median",'
+        f"MEDIAN('SEC_Primary_Financials_&_Peers'!{nwc_column}20:{nwc_column}23),"
+        f'IF(\'Deal_Control_&_Exec_Summary\'!$B$19="latest",'
+        f"{sec_quarter_ref('OperatingNWC', 23)},"
+        f'AVERAGEIF(\'SEC_Primary_Financials_&_Peers\'!{quarter_column}16:{quarter_column}23,'
+        f'"*"&RIGHT({sec_quarter_ref("Quarter", 23)},1),'
+        f'\'SEC_Primary_Financials_&_Peers\'!{nwc_column}16:{nwc_column}23))))',
         "$#,##0.0",
     )
     stage1_ws["A14"] = "Purchase Price True-Up"
@@ -295,8 +315,8 @@ def build_excel(stage1, valuation, lbo, stage3, annual, quarterly, peers) -> str
         '=IF(\'Deal_Control_&_Exec_Summary\'!$B$20=1,'
         'MAX(-\'Deal_Control_&_Exec_Summary\'!$B$21,'
         'MIN(\'Deal_Control_&_Exec_Summary\'!$B$21,'
-        '\'SEC_Primary_Financials_&_Peers\'!H23-C13)),'
-        '\'SEC_Primary_Financials_&_Peers\'!H23-C13)',
+        f'{sec_quarter_ref("OperatingNWC", 23)}-C13)),'
+        f'{sec_quarter_ref("OperatingNWC", 23)}-C13)',
         "$#,##0.0;-$#,##0.0",
     )
     stage1_ws["A15"] = "FDD Adjusted Net Debt"
@@ -341,8 +361,7 @@ def build_excel(stage1, valuation, lbo, stage3, annual, quarterly, peers) -> str
     ]
     for column, heading in enumerate(forecast_headers, 1):
         dcf_ws.cell(5, column, heading)
-    revenue_column = column_by_name["Revenue"]
-    base_revenue_ref = f"'SEC_Primary_Financials_&_Peers'!{revenue_column}11"
+    base_revenue_ref = sec_annual_ref("Revenue")
     opening_equity = (
         f"({base_revenue_ref}*'Deal_Control_&_Exec_Summary'!$B$26/365"
         f"+{base_revenue_ref}*'Deal_Control_&_Exec_Summary'!$B$27/365"
@@ -359,7 +378,8 @@ def build_excel(stage1, valuation, lbo, stage3, annual, quarterly, peers) -> str
                  f"={base_revenue_ref}*(1+'Deal_Control_&_Exec_Summary'!$B$22)^A{row_number}",
                  "$#,##0.0")
         _formula(dcf_ws.cell(row_number, 3),
-                 f"=B{row_number}*'Deal_Control_&_Exec_Summary'!$B$23", "$#,##0.0")
+                 f"=B{row_number}*('Deal_Control_&_Exec_Summary'!$B$23"
+                 f"+0.2%*(A{row_number}-1))", "$#,##0.0")
         _formula(dcf_ws.cell(row_number, 12),
                  f"=B{row_number}*'Deal_Control_&_Exec_Summary'!$B$29", "$#,##0.0")
         _formula(dcf_ws.cell(row_number, 13), f"=C{row_number}-L{row_number}", "$#,##0.0")
@@ -394,8 +414,7 @@ def build_excel(stage1, valuation, lbo, stage3, annual, quarterly, peers) -> str
         _formula(dcf_ws.cell(row_number, 21),
                  f"=Q{row_number}+R{row_number}-S{row_number}", "$#,##0.0")
         prior_nwc = (
-            f"{base_revenue_ref}*('Deal_Control_&_Exec_Summary'!$B$26+"
-            "'Deal_Control_&_Exec_Summary'!$B$27-'Deal_Control_&_Exec_Summary'!$B$28)/365"
+            sec_quarter_ref("OperatingNWC", 23)
             if row_number == 6 else f"U{previous_row}"
         )
         _formula(dcf_ws.cell(row_number, 22), f"=U{row_number}-{prior_nwc}", "$#,##0.0")
@@ -447,7 +466,7 @@ def build_excel(stage1, valuation, lbo, stage3, annual, quarterly, peers) -> str
         (47, "PGM Terminal Value", "=F10*(1+$C$39)/($C$38-$C$39)", "$#,##0.0"),
         (48, "Exit-Multiple Terminal Value", "=C40*C10", "$#,##0.0"),
         (49, "FDD Adjusted Net Debt", "='Stage1_QoE_NWC_&_Forensics'!C15", "$#,##0.0"),
-        (50, "Diluted Shares", "='SEC_Primary_Financials_&_Peers'!L11", "#,##0.000"),
+        (50, "Diluted Shares", f"={sec_annual_ref('DilutedShares')}", "#,##0.000"),
         (51, "PGM Enterprise Value", "=SUM(K6:K10)+C47*C45", "$#,##0.0"),
         (52, "PGM Equity Value", "=C51-C49", "$#,##0.0"),
         (53, "PGM Implied Share Price", "=C52/C50", "$0.00"),
@@ -473,7 +492,7 @@ def build_excel(stage1, valuation, lbo, stage3, annual, quarterly, peers) -> str
         (42, "Levered Beta", "=F40*(1+(1-'Deal_Control_&_Exec_Summary'!B24)*F41)", "0.00x"),
         (43, "Equity Risk Premium", "='Deal_Control_&_Exec_Summary'!B36", "0.00%"),
         (44, "Cost of Equity", "=F39+F42*F43", "0.00%"),
-        (45, "Cost of Debt", "='Deal_Control_&_Exec_Summary'!B9+3.25%", "0.00%"),
+        (45, "Cost of Debt", "='Deal_Control_&_Exec_Summary'!B34+1.25%", "0.00%"),
         (46, "Equity Weight", "='Deal_Control_&_Exec_Summary'!B37/('Deal_Control_&_Exec_Summary'!B37+'Deal_Control_&_Exec_Summary'!B30)", "0.00%"),
         (47, "Debt Weight", "='Deal_Control_&_Exec_Summary'!B30/('Deal_Control_&_Exec_Summary'!B37+'Deal_Control_&_Exec_Summary'!B30)", "0.00%"),
         (48, "Calculated WACC", "=F44*F46+F45*(1-'Deal_Control_&_Exec_Summary'!B24)*F47", "0.00%"),
@@ -509,7 +528,7 @@ def build_excel(stage1, valuation, lbo, stage3, annual, quarterly, peers) -> str
                     "Cash Interest", "Cash Flow", "Mandatory TLA", "Mandatory TLB", "Excess Cash",
                     "RCF Repayment", "TLB Sweep", "End RCF", "End TLA", "End TLB",
                     "End Mezz", "Cash Accrued", "Net Debt", "Delta NWC", "Cash Taxes",
-                    "CFADS", "PIK Interest", "RCF Draw", "TLA Sweep"]
+                    "CFADS", "PIK Interest", "RCF Draw", "TLA Sweep", "RCF Commitment Fee"]
     _section(lbo_ws, "A19", "Year-by-Year Debt Schedule")
     for column, heading in enumerate(debt_headers, 1):
         lbo_ws.cell(20, column, heading)
@@ -526,24 +545,30 @@ def build_excel(stage1, valuation, lbo, stage3, annual, quarterly, peers) -> str
         _formula(lbo_ws.cell(row_number, 8),
                  f"=D{row_number}*('Deal_Control_&_Exec_Summary'!$B$9+2.5%)"
                  f"+E{row_number}*('Deal_Control_&_Exec_Summary'!$B$9+2.75%)"
-                 f"+F{row_number}*('Deal_Control_&_Exec_Summary'!$B$9+3.75%)+G{row_number}*8%",
+                 f"+F{row_number}*('Deal_Control_&_Exec_Summary'!$B$9+3.75%)+G{row_number}*10%",
                  "$#,##0.0")
         _formula(lbo_ws.cell(row_number, 21),
                  f"='Stage2_3Statement_&_DCF'!V{forecast_row}", "$#,##0.0")
-        _formula(lbo_ws.cell(row_number, 24), f"=G{row_number}*2%", "$#,##0.0")
+        _formula(lbo_ws.cell(row_number, 24), f"=G{row_number}*0%", "$#,##0.0")
+        _formula(
+            lbo_ws.cell(row_number, 27),
+            f"=MAX($C$6*25%-D{row_number},0)*0.5%",
+            "$#,##0.0",
+        )
         _formula(lbo_ws.cell(row_number, 22),
-                 f"=MAX('Stage2_3Statement_&_DCF'!M{forecast_row}-H{row_number}-X{row_number},0)"
-                 "*'Deal_Control_&_Exec_Summary'!$B$24", "$#,##0.0")
+                 f"=MAX('Stage2_3Statement_&_DCF'!M{forecast_row}-H{row_number}-AA{row_number},0)"
+                 "*'Deal_Control_&_Exec_Summary'!$B$38", "$#,##0.0")
         _formula(lbo_ws.cell(row_number, 23),
-                 f"=B{row_number}-V{row_number}-C{row_number}-U{row_number}", "$#,##0.0")
-        _formula(lbo_ws.cell(row_number, 9), f"=W{row_number}-H{row_number}", "$#,##0.0")
+                 f"=B{row_number}-V{row_number}-C{row_number}-U{row_number}"
+                 f"-H{row_number}-AA{row_number}", "$#,##0.0")
+        _formula(lbo_ws.cell(row_number, 9), f"=W{row_number}", "$#,##0.0")
         lbo_ws.cell(row_number, 10, f"=MIN(E{row_number},$C$9*28%*5%)")
         lbo_ws.cell(row_number, 11, f"=MIN(F{row_number},$C$9*52%*1%)")
         prior_cash = "0" if index == 0 else f"S{row_number-1}"
         lbo_ws.cell(
             row_number, 25,
             f"=MIN(MAX(J{row_number}+K{row_number}-{prior_cash}-I{row_number},0),"
-            f"MAX($C$6*75%-D{row_number},0))",
+            f"MAX($C$6*25%-D{row_number},0))",
         )
         lbo_ws.cell(
             row_number, 12,
@@ -564,7 +589,7 @@ def build_excel(stage1, valuation, lbo, stage3, annual, quarterly, peers) -> str
             f"=MAX({prior_cash}+I{row_number}-J{row_number}-K{row_number}"
             f"-M{row_number}-N{row_number}-Z{row_number}+Y{row_number},0)",
         )
-        lbo_ws.cell(row_number, 20, f"=MAX(SUM(O{row_number}:R{row_number})-S{row_number},0)")
+        lbo_ws.cell(row_number, 20, f"=SUM(O{row_number}:R{row_number})-S{row_number}")
 
     _section(lbo_ws, "A28", "Five-Pillar Equity Value Creation Bridge")
     bridge_rows = [
@@ -658,7 +683,7 @@ def build_excel(stage1, valuation, lbo, stage3, annual, quarterly, peers) -> str
             f"='Stage2_Comps_&_PE_LBO'!C14*(1-'Deal_Control_&_Exec_Summary'!B33)",
             f"='Stage2_Comps_&_PE_LBO'!C14*'Deal_Control_&_Exec_Summary'!B33",
             f"=MIN(MAX({total_ref}-'Stage2_Comps_&_PE_LBO'!C14,0)*'Deal_Control_&_Exec_Summary'!B32,{total_ref})",
-            f"=MAX({total_ref}-J{row_number},0)",
+            f"=MAX({total_ref}-I{row_number},0)",
             f"=MIN(J{row_number},G{row_number}+H{row_number})",
             f"=K{row_number}*(1-'Deal_Control_&_Exec_Summary'!B33)",
             f"=K{row_number}*'Deal_Control_&_Exec_Summary'!B33",
@@ -732,7 +757,7 @@ def build_excel(stage1, valuation, lbo, stage3, annual, quarterly, peers) -> str
          "=IF(AND('Deal_Control_&_Exec_Summary'!B31=1,C24>=2.25),MAX(C25-C23,0),0)",
          "$#,##0.0"),
         (27, "Year-5 Post-Recap Net Debt",
-         "='Stage2_Comps_&_PE_LBO'!T25+C26*('Deal_Control_&_Exec_Summary'!B9+3.75%)*2",
+         "='Stage2_Comps_&_PE_LBO'!T25+C26+C26*('Deal_Control_&_Exec_Summary'!B9+3.75%)*2",
          "$#,##0.0"),
         (28, "Year-5 Post-Recap Strategic Exit Equity",
          "=MAX('Stage2_Comps_&_PE_LBO'!B25*('Stage2_Comps_&_PE_LBO'!C15+'Deal_Control_&_Exec_Summary'!B10)*98.5%-C27,0)",
