@@ -203,6 +203,8 @@ def run_stage2(stage1: dict, peers: pd.DataFrame, quote_row: pd.Series,
     target = target_rows.iloc[0]
     diluted_shares = float(target["DilutedShares"])
     current_price = float(quote_row["ClosingPrice"])
+    fifty_two_week_low = float(quote_row["52WeekLow"])
+    fifty_two_week_high = float(quote_row["52WeekHigh"])
     if "MarketCap" not in peer_rows:
         if "MarketPrice" in peer_rows:
             market_price = peer_rows["MarketPrice"]
@@ -385,7 +387,7 @@ def run_stage2(stage1: dict, peers: pd.DataFrame, quote_row: pd.Series,
         "EV/EBIT Comps": float((stage1["reported_ebit"] * comp_multiples["EV_LTM_EBIT"].loc[.5]
                                 - stage1["fdd_net_debt"]) / diluted_shares),
         "LBO Ability-to-Pay (20% IRR)": ability_price,
-        "52-Week Trading Range": 118.40,
+        "52-Week Trading Range": (fifty_two_week_low + fifty_two_week_high) / 2,
         "Current Price": current_price,
     }
     return {
@@ -400,6 +402,8 @@ def run_stage2(stage1: dict, peers: pd.DataFrame, quote_row: pd.Series,
         "prob_upside": float(np.mean(prices > current_price)),
         "peer_comps": peer_rows, "comps": comps, "comp_multiples": comp_multiples,
         "football_field": football_field, "current_price": current_price,
+        "fifty_two_week_low": fifty_two_week_low,
+        "fifty_two_week_high": fifty_two_week_high,
         "diluted_shares": diluted_shares,
         "ev_ebitda_comp_price_range": fdd_comp_price_range,
         "fdd_net_debt": float(stage1["fdd_net_debt"]),

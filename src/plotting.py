@@ -108,9 +108,9 @@ def generate_charts(stage1: dict, valuation: dict, lbo: dict, stage3: dict) -> l
              f"EV/EBITDA Comps (${comp_low:,.0f}–${comp_high:,.0f})",
              "LBO Ability-to-Pay (20% IRR)","52-Week Trading Range"]
     low=[f["DCF PGM"]*.95,f["DCF Exit Multiple"]*.95,valuation["mc_percentiles"]["P25"],
-         comp_low,ability,valuation["current_price"]*.72]
+         comp_low,ability,valuation["fifty_two_week_low"]]
     high=[f["DCF PGM"]*1.05,f["DCF Exit Multiple"]*1.05,valuation["mc_percentiles"]["P75"],
-          comp_high,ability,valuation["current_price"]*1.28]
+          comp_high,ability,valuation["fifty_two_week_high"]]
     y=np.arange(len(methods))
     widths=np.array(high)-np.array(low)
     colors=[PALETTE["navy"],PALETTE["blue"],PALETTE["purple"],PALETTE["emerald"],PALETTE["amber"],PALETTE["gray"]]
@@ -124,6 +124,8 @@ def generate_charts(stage1: dict, valuation: dict, lbo: dict, stage3: dict) -> l
     for i,(lo,hi) in enumerate(zip(low,high)):
         if i == 4:
             text = f"${lo:,.2f}"
+        elif i == 5:
+            text = f"${lo:,.2f}–${hi:,.2f}"
         elif i in (0, 1):
             text = f"${lo:,.2f}–${hi:,.2f}"
         else:
@@ -131,7 +133,7 @@ def generate_charts(stage1: dict, valuation: dict, lbo: dict, stage3: dict) -> l
         axs[0].text(hi+3,i,text,ha="left",va="center",color=PALETTE["navy"],fontsize=8,fontweight="bold",parse_math=False)
     axs[0].set_xlabel("Implied Share Price ($/share)")
     axs[0].set_title("Valuation Football Field")
-    axs[0].set_xlim(left=0, right=max(high)+55)
+    axs[0].set_xlim(left=0, right=max(high)+78)
     axs[0].legend(loc="lower right")
     vals=valuation["mc_prices"]
     axs[1].hist(vals,bins=50,color=PALETTE["blue"],edgecolor="white")

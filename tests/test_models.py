@@ -103,6 +103,8 @@ def test_dynamic_wacc_tracks_live_risk_free_rate():
     from src.stage2_valuation import run_stage2
     quotes=pd.read_csv("data/raw/exchange_quotes_primary.csv")
     lea_quote=quotes.loc[quotes["Ticker"]=="LEA"].iloc[0]
+    assert RESULT["valuation"]["fifty_two_week_low"] == lea_quote["52WeekLow"]
+    assert RESULT["valuation"]["fifty_two_week_high"] == lea_quote["52WeekHigh"]
     low=run_stage2(RESULT["stage1"],RESULT["valuation"]["peer_comps"],lea_quote,rf=0.03,sofr=0.035)
     high=run_stage2(RESULT["stage1"],RESULT["valuation"]["peer_comps"],lea_quote,rf=0.05,sofr=0.035)
     assert high["wacc"]>low["wacc"]

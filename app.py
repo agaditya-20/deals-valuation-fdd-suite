@@ -75,9 +75,14 @@ def _football_field(valuation: dict, dcf_live: dict) -> go.Figure:
                 name=label, showlegend=False,
                 hovertemplate=f"{label}<br>$%{{x:.2f}}/share<extra></extra>",
             ))
+            annotation_x = high + 2.5
+            annotation_anchor = "left"
+            if label == "LBO Ability-to-Pay (20% IRR)" and low < valuation["current_price"]:
+                annotation_x = low - 2.5
+                annotation_anchor = "right"
             figure.add_annotation(
-                x=high + 2.5, y=label, text=f"${low:,.2f}",
-                showarrow=False, xanchor="left", font={"color": "#E2E8F0"},
+                x=annotation_x, y=label, text=f"${low:,.2f}",
+                showarrow=False, xanchor=annotation_anchor, font={"color": "#E2E8F0"},
             )
         else:
             figure.add_trace(go.Bar(
@@ -268,10 +273,11 @@ tab1, tab2, tab3, tab4 = st.tabs([
 ])
 
 with tab1:
-    metric1, metric2, metric3 = st.columns(3)
+    metric1, metric2, metric3, metric4 = st.columns(4)
     metric1.metric("QoE-Adjusted EBITDA", _money(stage1["qoe_ebitda"]))
     metric2.metric("LTM Operating NWC Peg", _money(stage1["nwc_peg"]))
     metric3.metric("Purchase Price True-Up", _money(stage1["purchase_true_up"]))
+    metric4.metric("FDD Adjusted Net Debt", _money(stage1["fdd_net_debt"]))
     st.subheader("QoE Adjustments")
     st.dataframe(pd.DataFrame({
         "Adjustment": list(stage1["qoe_adjustments"]),
@@ -337,8 +343,25 @@ with tab2:
     st.subheader("WACC Build")
     st.dataframe(pd.DataFrame(wacc_rows, columns=["Assumption", "Value"]), width="stretch")
     peer_table = valuation["peer_comps"].drop(columns=["ClosingPrice"], errors="ignore").copy()
+    non_positive_earnings = pd.to_numeric(peer_table["NetIncome"], errors="coerce").le(0)
+    peer_table.loc[non_positive_earnings, "P_E"] = np.nan
+    peer_formats = {
+        column: "${:,.1f}M"
+        for column in ("Revenue", "EBITDA", "EBIT", "NetIncome", "Cash", "TotalDebt", "MarketCap", "EV")
+        if column in peer_table.columns
+    }
+    peer_formats.update({
+        column: "{:.2f}x"
+        for column in ("EV_LTM_EBITDA", "EV_LTM_EBIT", "EV_Revenue")
+        if column in peer_table.columns
+    })
+    if "DilutedShares" in peer_table.columns:
+        peer_formats["DilutedShares"] = "{:,.2f}"
+    if "MarketPrice" in peer_table.columns:
+        peer_formats["MarketPrice"] = "${:,.2f}"
+    peer_formats["P_E"] = "{:.1f}x"
     st.subheader("Comparable Companies")
-    st.dataframe(peer_table, width="stretch")
+    st.dataframe(peer_table.style.format(peer_formats, na_rep="N/M"), width="stretch")
 
 with tab3:
     metric1, metric2, metric3, metric4 = st.columns(4)
@@ -365,6 +388,34 @@ with tab3:
         height=400,
     )
     st.plotly_chart(debt_chart, width="stretch")
+    bridge = lbo["bridge"]
+    bridge_names = [
+        "EBITDA Growth", "Multiple Expansion", "Deleveraging & Cash",
+        "NWC True-Up Credit", "Transaction Fees",
+    ]
+    bridge_values = [float(bridge[name]) for name in bridge_names]
+    bridge_chart = go.Figure(go.Waterfall(
+        measure=["absolute"] + ["relative"] * len(bridge_names) + ["total"],
+        x=["Entry Sponsor Equity"] + bridge_names + ["Exit Sponsor Equity"],
+        y=[float(bridge["Entry Sponsor Equity"]), *bridge_values, float(bridge["Exit Sponsor Equity"])],
+        text=[
+            _money(float(bridge["Entry Sponsor Equity"])),
+            *[_money(value) for value in bridge_values],
+            _money(float(bridge["Exit Sponsor Equity"])),
+        ],
+        textposition="outside",
+        increasing={"marker": {"color": "#22C55E"}},
+        decreasing={"marker": {"color": "#C44E52"}},
+        totals={"marker": {"color": "#2F75B5"}},
+    ))
+    bridge_chart.update_layout(
+        title="Year-5 Value Creation Bridge",
+        yaxis_title="Sponsor Equity Value ($M)", height=400,
+    )
+    st.plotly_chart(
+        bridge_chart, width="stretch",
+        alt="Year-5 sponsor equity bridge from entry to exit value",
+    )
     matrix = lbo["sensitivity_matrices"]["Entry Multiple x Exit Multiple - IRR"]
     st.subheader("Gross IRR Sensitivity · Entry × Exit Multiple")
     sensitivity = go.Figure(go.Heatmap(
@@ -376,7 +427,12 @@ with tab3:
     ))
     sensitivity.update_layout(xaxis_title="Exit Multiple", yaxis_title="Entry Multiple", height=400)
     st.plotly_chart(sensitivity, width="stretch")
-    st.dataframe(schedule, width="stretch")
+    schedule_formats = {
+        column: "${:,.1f}M"
+        for column in schedule.select_dtypes(include=np.number).columns
+        if column != "Year"
+    }
+    st.dataframe(schedule.style.format(schedule_formats), width="stretch")
 
 with tab4:
     exits = stage3["exits"]

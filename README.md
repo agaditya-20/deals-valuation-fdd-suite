@@ -32,7 +32,7 @@ An independent, reproducible buy-side FDD, intrinsic valuation and private-equit
 
 The FDD net-debt bridge uses the SEC XBRL accumulated benefit obligation as the pension input. This yields $3,614.8M from the stated debt, lease, pension, trapped-cash and cash components.
 
-Cash-free/debt-free entry uses include the negative NWC true-up and advisory/financing fees; initial debt is $7,443.0M and sponsor equity is $2,962.2M. The exact Year-5 equity bridge is EBITDA Growth +$3,707.2M, Multiple Expansion $0.0M, Deleveraging & Cash +$822.8M, NWC True-Up Credit +$118.8M, and Transaction Fees -$338.9M.
+Cash-free/debt-free entry uses include the negative NWC true-up and advisory/financing fees; initial debt is $7,443.0M and sponsor equity is $2,962.2M. The exact Year-5 equity bridge is EBITDA Growth +$3,707.2M, Multiple Expansion $0.0M, Deleveraging & Cash +$1,537.9M, NWC True-Up Credit +$118.8M, and Transaction Fees -$338.9M.
 
 The European waterfall allocates capital, preferred return, GP catch-up, residual carry, management rollover and MIP from actual exit proceeds; the model checks full conservation. LP net IRR is calculated from those distributions and IPO lockup cash-flow dates, not a blanket haircut. The recalculated seven-tab workbook contains 716 formulas: Executive Summary 6, SEC Financials & Peers 72, Stage 1 15, Stage 2 DCF 202, Stage 2 LBO 213, Stage 3 Exit & Waterfall 208, and Source Directory 0.
 
